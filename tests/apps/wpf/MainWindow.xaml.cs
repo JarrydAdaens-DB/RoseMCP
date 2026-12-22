@@ -11,7 +11,8 @@ namespace Rose.ProbeApp.Wpf;
 /// <para>
 /// <c>--second-window</c> on the command line opens <see cref="SecondWindow"/> at startup and <c>--popup</c>
 /// opens <c>ProbePopup</c>, so a test can have every kind of root without clicking anything; the two buttons
-/// do the same for a person.
+/// do the same for a person. <c>--report-layout</c> writes where the clickable elements are, for a test that
+/// clicks them with the real pointer.
 /// </para>
 /// </summary>
 public partial class MainWindow : Window
@@ -27,6 +28,7 @@ public partial class MainWindow : Window
 	private readonly UIElement _transient;
 	private SecondWindow? _second;
 	private int _ticks;
+	private int _clicks;
 
 	public MainWindow()
 	{
@@ -40,7 +42,28 @@ public partial class MainWindow : Window
 		{
 			if (arguments.Contains("--second-window")) ShowSecondWindow();
 			if (arguments.Contains("--popup")) ProbePopup.IsOpen = true;
+			if (arguments.Contains("--report-layout")) Dispatcher.BeginInvoke(ReportLayout, DispatcherPriority.ContextIdle);
 		};
+	}
+
+	/// <summary>
+	/// Writes where the elements a test clicks are on the screen to standard output, one
+	/// <c>layout {name} {left} {top} {width} {height}</c> line each in device pixels, for <c>--report-layout</c>: a
+	/// test that drives the real pointer has to know where to put it, and the app is the one place that knows.
+	/// Only elements outside the churn are reported, so nothing moves after it is written.
+	/// </summary>
+	private void ReportLayout()
+	{
+		foreach (var element in new FrameworkElement[] { Templated, Pane, PopupContent })
+		{
+			if (PresentationSource.FromVisual(element) is null) continue;
+
+			var topLeft = element.PointToScreen(new Point(0, 0));
+			var bottomRight = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
+			Console.Out.WriteLine(FormattableString.Invariant($"layout {element.Name} {topLeft.X:0} {topLeft.Y:0} {bottomRight.X - topLeft.X:0} {bottomRight.Y - topLeft.Y:0}"));
+		}
+
+		Console.Out.Flush();
 	}
 
 	private void Tick()
@@ -112,7 +135,15 @@ public partial class MainWindow : Window
 
 	private void OnOpenPopupClick(object sender, RoutedEventArgs e) => ProbePopup.IsOpen = !ProbePopup.IsOpen;
 
-	private void OnTemplatedClick(object sender, RoutedEventArgs e) => Counter.Text = "clicked at tick " + _ticks;
+	/// <summary>
+	/// Says the button was clicked, twice: on the counter, which the next tick overwrites, and in the button's
+	/// <c>Tag</c> as <c>clicks: {n}</c>, which nothing else writes, so a test can tell later whether a click reached it.
+	/// </summary>
+	private void OnTemplatedClick(object sender, RoutedEventArgs e)
+	{
+		Counter.Text = "clicked at tick " + _ticks;
+		Templated.Tag = "clicks: " + ++_clicks;
+	}
 }
 
 /// <summary>The distinctively named exception the live-app tests look for in the event stream.</summary>

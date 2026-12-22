@@ -115,7 +115,9 @@ It targets `net8.0-windows` because .NET 8 is the oldest runtime the WPF tap ser
 the tests prove; the same tap serves an app on a newer runtime. It runs on the machine's
 `Microsoft.WindowsDesktop.App` 8.x, and the fixture skips without one. AnyCPU, no packaging, no AppContainer:
 an ordinary desktop process. `--second-window` and `--popup` on its command line open its other roots at
-startup, so a test has every kind of root a WPF tree can have without clicking anything.
+startup, so a test has every kind of root a WPF tree can have without clicking anything. `--report-layout`
+writes `layout {name} {left} {top} {width} {height}` lines to standard output, in device pixels, for the
+elements a test clicks with the real pointer (`Templated`, `Pane`, and `PopupContent` when the popup is open).
 
 Its exceptions are `RoseWpfProbeException`, `RoseWpfTransientRemovedException` and `RoseWpfStartupException`.
 
