@@ -80,7 +80,8 @@ internal static class WpfTapRoute
 	/// <summary>
 	/// Copies the hook and the tap into a folder under the staging root named for both files' content, unless it is
 	/// there already, and returns where they now are. The same build always stages to the same folder, so a second
-	/// session asks the endpoint for the same file and the endpoint starts the tap it already has.
+	/// session asks the endpoint for the same file and the endpoint starts the tap it already has. The folder's
+	/// last-write time is set either way, which is what keeps another host's sweep off a folder in use.
 	/// <para>
 	/// The startup hook lets its endpoint load a tap from anywhere under the staging root, not only from its own
 	/// folder, so an app that took the hook from one build is served the tap a later build stages.
@@ -102,6 +103,10 @@ internal static class WpfTapRoute
 			WriteOnce(stagedTap, tapBytes);
 			WriteOnce(stagedHook, hookBytes);
 		}
+
+		// Touched even when nothing was written, because another host's sweep spares a folder by its age: a reused
+		// folder staged days ago could otherwise be swept between this and the hook being applied from it.
+		Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow);
 
 		return (stagedHook, stagedTap);
 	}

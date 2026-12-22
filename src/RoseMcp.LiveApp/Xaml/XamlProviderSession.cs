@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 
 using RoseMcp.Contracts;
+using RoseMcp.Settings;
 using RoseMcp.Tap.Protocol;
 
 namespace RoseMcp.LiveApp.Xaml;
@@ -40,6 +41,10 @@ internal sealed class XamlProviderSession(ILogger logger) : IDisposable
 {
 	// HRESULT_FROM_WIN32(ERROR_NOT_FOUND): the well-known diagnostics endpoint is not there yet.
 	private const int ErrorNotFound = unchecked((int)0x80070490);
+
+	// What the tap contract's endpoint says when asked to load a tap outside the folders it was started with. The WPF
+	// endpoint's folder is fixed by the first host that applied the hook, so a later host staging elsewhere hears it.
+	private const string OutsideTapFolder = "is not in a folder this endpoint loads taps from";
 
 	/// <summary>
 	/// Every bound on a wait for the XAML provider, and the sentence each one produces when it expires.
@@ -339,7 +344,12 @@ internal sealed class XamlProviderSession(ILogger logger) : IDisposable
 		if (loadRefusal is not null)
 		{
 			logger.LogWarning("The WPF endpoint in pid {Pid} did not load {Path}: {Refusal}", pid, stagedTap, loadRefusal);
-			return loadRefusal;
+			return loadRefusal.Contains(OutsideTapFolder, StringComparison.Ordinal)
+				? loadRefusal + $" The endpoint in this app was started by a RoseMCP host that staged under another root, and it "
+					+ $"loads taps only from there for as long as the app runs; this host stages under {WpfTapRoute.StagingRoot()}. "
+					+ $"That happens when hosts run with different {RoseSettingsFile.LocalAppDataVariable} or local application "
+					+ "data folders. Restart the app, or use a host with the same one as the first."
+				: loadRefusal;
 		}
 
 		logger.LogInformation("The WPF endpoint in pid {Pid} loaded {Path} in {HandshakeMs}ms.", pid, stagedTap, handshake.ElapsedMilliseconds);
