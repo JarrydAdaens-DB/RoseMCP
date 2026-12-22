@@ -181,6 +181,7 @@ public sealed class ProbeAppCategoryTests
 		string[] alsoRead =
 		[
 			"tests/apps/winui/",
+			"tests/apps/wpf/",
 			"src/RoseMcp.Xaml.Tap/",
 			"src/RoseMcp.Xaml.Uwp.Tap/",
 			"src/RoseMcp.Xaml.WinUi.Tap/",

@@ -1,0 +1,128 @@
+using System.Windows;
+using System.Windows.Threading;
+
+namespace Rose.ProbeApp.Wpf;
+
+/// <summary>
+/// The main window. Named, inspectable elements for the visual-tree and property tests, and a
+/// <see cref="Tick"/> the debugger tests can trace, break on and read locals from, which throws
+/// <see cref="RoseWpfProbeException"/> so exception capture can be exercised -- the WinUI probe's members,
+/// by the same names.
+/// <para>
+/// <c>--second-window</c> on the command line opens <see cref="SecondWindow"/> at startup and <c>--popup</c>
+/// opens <c>ProbePopup</c>, so a test can have every kind of root without clicking anything; the two buttons
+/// do the same for a person.
+/// </para>
+/// </summary>
+public partial class MainWindow : Window
+{
+	/// <summary>
+	/// Ticks between Transient leaving the tree and coming back, and between coming back and leaving again.
+	/// Present for most of the cycle, because a test has to find and select it before it can watch it go.
+	/// </summary>
+	private const int TransientAbsentTicks = 2;
+	private const int TransientCycleTicks = 10;
+
+	private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+	private readonly UIElement _transient;
+	private SecondWindow? _second;
+	private int _ticks;
+
+	public MainWindow()
+	{
+		InitializeComponent();
+		_transient = Transient;
+		_timer.Tick += (_, _) => Tick();
+		_timer.Start();
+
+		var arguments = Environment.GetCommandLineArgs();
+		Loaded += (_, _) =>
+		{
+			if (arguments.Contains("--second-window")) ShowSecondWindow();
+			if (arguments.Contains("--popup")) ProbePopup.IsOpen = true;
+		};
+	}
+
+	private void Tick()
+	{
+		_ticks++;
+		Counter.Text = "ticks: " + _ticks;
+		CycleTransient();
+
+		try
+		{
+			throw new RoseWpfProbeException(_ticks);
+		}
+		catch (RoseWpfProbeException)
+		{
+			// Swallowed on purpose; an attached debugger sees it first-chance.
+		}
+	}
+
+	private void CycleTransient()
+	{
+		var phase = _ticks % TransientCycleTicks;
+		if (phase == 0)
+		{
+			RemoveTransient();
+		}
+		else if (phase == TransientAbsentTicks)
+		{
+			RestoreTransient();
+		}
+	}
+
+	/// <summary>Takes Transient out of the tree, and says so with an exception a test can wait for.</summary>
+	private void RemoveTransient()
+	{
+		if (!ChurnStack.Children.Contains(_transient)) return;
+
+		ChurnStack.Children.Remove(_transient);
+
+		try
+		{
+			throw new RoseWpfTransientRemovedException(_ticks);
+		}
+		catch (RoseWpfTransientRemovedException)
+		{
+			// Swallowed on purpose; an attached debugger sees it first-chance.
+		}
+	}
+
+	/// <summary>
+	/// Puts the same instance back, at the front, so a handle stays valid across a removal and Anchor moves
+	/// every cycle.
+	/// </summary>
+	private void RestoreTransient()
+	{
+		if (ChurnStack.Children.Contains(_transient)) return;
+
+		ChurnStack.Children.Insert(0, _transient);
+	}
+
+	private void ShowSecondWindow()
+	{
+		if (_second is { IsLoaded: true }) return;
+
+		_second = new SecondWindow { Owner = this };
+		_second.Show();
+	}
+
+	private void OnOpenSecondClick(object sender, RoutedEventArgs e) => ShowSecondWindow();
+
+	private void OnOpenPopupClick(object sender, RoutedEventArgs e) => ProbePopup.IsOpen = !ProbePopup.IsOpen;
+
+	private void OnTemplatedClick(object sender, RoutedEventArgs e) => Counter.Text = "clicked at tick " + _ticks;
+}
+
+/// <summary>The distinctively named exception the live-app tests look for in the event stream.</summary>
+internal sealed class RoseWpfProbeException(int tick) : Exception("rose wpf probe tick " + tick)
+{
+	public int Tick { get; } = tick;
+}
+
+/// <summary>Thrown when Transient leaves the visual tree, which is how a test knows a removal happened.</summary>
+internal sealed class RoseWpfTransientRemovedException(int tick) : Exception("rose wpf transient removed at tick " + tick)
+{
+	public int Tick { get; } = tick;
+}

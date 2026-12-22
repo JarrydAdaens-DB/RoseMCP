@@ -14,7 +14,7 @@ they are needed:
 | `uwp-classic/` | Classic UWP (`uap10.0`, `Windows.UI.Xaml`) | present |
 | `winui/` | WinUI 3 (`Microsoft.UI.Xaml`), packaged **and** unpackaged | present |
 | `uwp-modern/` | UWP on modern .NET (`UseUwp`, `Windows.UI.Xaml`) | present |
-| `wpf/` | WPF (`net10.0-windows`) | planned |
+| `wpf/` | WPF on .NET (`net8.0-windows`) | present |
 
 Classic UWP comes first because it is what the architecture shim and the `Windows.UI.Xaml` diagnostics
 mechanism are built around.
@@ -102,6 +102,22 @@ ALL APPLICATION PACKAGES. Reading "packaged" as "sandboxed" would put grants on 
 needs none, leaving a world-readable directory in TEMP for every session — so `NeedsAppContainerGrants`
 on the tap is genuinely per-stack, not per-packaging. Having both shapes here is what makes that
 checkable rather than argued about.
+
+## Building the WPF app
+
+SDK-style, and `dotnet build` is all it takes:
+
+```
+dotnet build wpf\Rose.ProbeApp.Wpf.csproj
+```
+
+It targets `net8.0-windows` because .NET 8 is the oldest runtime the WPF tap serves, so the floor is what
+the tests prove; the same tap serves an app on a newer runtime. It runs on the machine's
+`Microsoft.WindowsDesktop.App` 8.x, and the fixture skips without one. AnyCPU, no packaging, no AppContainer:
+an ordinary desktop process. `--second-window` and `--popup` on its command line open its other roots at
+startup, so a test has every kind of root a WPF tree can have without clicking anything.
+
+Its exceptions are `RoseWpfProbeException`, `RoseWpfTransientRemovedException` and `RoseWpfStartupException`.
 
 ## Building the modern UWP app
 

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The WPF probe app. net8.0-windows because .NET 8 is the oldest runtime the WPF tap serves, so
+       the floor is what the tests prove; a newer runtime is served by the same tap. Built with plain
+       `dotnet build`, and not in RoseMcp.slnx, like every app under tests/apps. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Rose.ProbeApp.Wpf</RootNamespace>
+    <AssemblyName>Rose.ProbeApp.Wpf</AssemblyName>
+  </PropertyGroup>
+
+</Project>

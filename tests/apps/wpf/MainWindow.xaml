@@ -1,0 +1,80 @@
+<Window
+    x:Class="Rose.ProbeApp.Wpf.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Rose WPF Probe"
+    Width="520"
+    Height="720">
+
+    <!-- Mirrors winui/MainWindow.xaml element for element and name for name, so an assertion written
+         against one stack can be written against this one by changing only the app it drives. WPF has
+         no Spacing on a StackPanel, so margins stand in for it, and no ThemeResource, so the keyed brush
+         is a DynamicResource, which is what makes a replaced resource visible on screen.
+
+         The additions below Themed are WPF's own: a templated Button, a TextBox and a ListBox whose items
+         are containers built from templates, a ContextMenu, a Popup, and a second top-level window, so
+         that every kind of root a WPF tree can have is here to read. -->
+    <Grid x:Name="RootGrid" Background="#FF101418">
+        <Grid.Resources>
+            <SolidColorBrush x:Key="ProbeAccent" Color="#FF445566" />
+        </Grid.Resources>
+        <StackPanel x:Name="Panel" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Border x:Name="Pane" Background="#FF202830" Padding="24" CornerRadius="8" Margin="0,0,0,12">
+                <Border.ContextMenu>
+                    <ContextMenu x:Name="PaneMenu">
+                        <MenuItem x:Name="PaneMenuItem" Header="Probe menu item" />
+                    </ContextMenu>
+                </Border.ContextMenu>
+                <TextBlock x:Name="Caption" Text="Rose WPF Probe" Foreground="#FFE8EEF4" FontSize="24" />
+            </Border>
+            <TextBlock x:Name="Counter" Text="ticks: 0" Foreground="#FF8FA6BF" FontSize="16" HorizontalAlignment="Center" Margin="0,0,0,12" />
+            <!-- The churn, contained in a fixed-height host for the reason the WinUI probe gives: Transient
+                 leaves the tree and comes back on a cycle, and nothing outside this box moves when it does. -->
+            <Border x:Name="Churn" Height="64" Background="#FF1A2028" CornerRadius="4" Margin="0,0,0,12">
+                <StackPanel x:Name="ChurnStack" Orientation="Vertical">
+                    <Border x:Name="Transient" Height="32" Background="#FF303A44" Padding="8" CornerRadius="4">
+                        <TextBlock x:Name="TransientCaption" Text="comes and goes" Foreground="#FF8FA6BF" FontSize="12" />
+                    </Border>
+                    <Border x:Name="Anchor" Height="32" Background="#FF2A3440" Padding="8" CornerRadius="4">
+                        <TextBlock x:Name="AnchorCaption" Text="stays, shuffles" Foreground="#FF8FA6BF" FontSize="12" />
+                    </Border>
+                </StackPanel>
+            </Border>
+            <!-- Deliberately unnamed, under a named anchor, so Border[0] and Border[1] have to be told apart. -->
+            <StackPanel x:Name="Pair" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12">
+                <Border Background="#FF3A2A2A" Padding="6" CornerRadius="3" Margin="0,0,8,0">
+                    <TextBlock Text="first" Foreground="#FF8FA6BF" FontSize="12" />
+                </Border>
+                <Border Background="#FF2A3A2A" Padding="6" CornerRadius="3">
+                    <TextBlock Text="second" Foreground="#FF8FA6BF" FontSize="12" />
+                </Border>
+            </StackPanel>
+            <Grid x:Name="Rows" Margin="0,0,0,12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="Attached" Grid.Row="0" Text="attached" Foreground="#FF8FA6BF" FontSize="12" />
+            </Grid>
+            <Border x:Name="Themed" Background="{DynamicResource ProbeAccent}" Padding="4" Margin="0,0,0,12">
+                <TextBlock Text="themed" Foreground="#FF8FA6BF" FontSize="12" />
+            </Border>
+            <Button x:Name="Templated" Content="templated" Margin="0,0,0,12" Click="OnTemplatedClick" />
+            <TextBox x:Name="Entry" Text="entry" Margin="0,0,0,12" />
+            <ListBox x:Name="Items" Height="72" Margin="0,0,0,12">
+                <ListBoxItem x:Name="FirstItem" Content="first item" />
+                <ListBoxItem Content="second item" />
+                <ListBoxItem Content="third item" />
+            </ListBox>
+            <StackPanel x:Name="Openers" Orientation="Horizontal" HorizontalAlignment="Center">
+                <Button x:Name="OpenSecond" Content="second window" Margin="0,0,8,0" Click="OnOpenSecondClick" />
+                <Button x:Name="OpenPopup" Content="popup" Click="OnOpenPopupClick" />
+            </StackPanel>
+            <Popup x:Name="ProbePopup" PlacementTarget="{Binding ElementName=OpenPopup}" Placement="Bottom" StaysOpen="True">
+                <Border x:Name="PopupContent" Background="#FF303A44" Padding="8">
+                    <TextBlock x:Name="PopupCaption" Text="popup" Foreground="#FFE8EEF4" FontSize="12" />
+                </Border>
+            </Popup>
+        </StackPanel>
+    </Grid>
+</Window>

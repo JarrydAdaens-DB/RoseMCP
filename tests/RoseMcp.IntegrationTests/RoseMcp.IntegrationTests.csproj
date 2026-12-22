@@ -36,6 +36,10 @@
          alongside, never referenced, for the test that reads a tree through the whole tool path. -->
     <ProjectReference Include="..\TapProbeTarget\TapProbeTarget.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\RoseMcp.TestTap\RoseMcp.TestTap.csproj" ReferenceOutputAssembly="false" />
+    <!-- The WPF tap's two assemblies, which the live-app host finds in their own build output when it runs
+         from a checkout: built alongside, never referenced, and net8.0-windows, so no framework check. -->
+    <ProjectReference Include="..\..\src\RoseMcp.Xaml.Wpf.StartupHook\RoseMcp.Xaml.Wpf.StartupHook.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\..\src\RoseMcp.Xaml.Wpf.Tap\RoseMcp.Xaml.Wpf.Tap.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
     <ProjectReference Include="..\RoseMcp.TestSupport\RoseMcp.TestSupport.csproj" />
   </ItemGroup>
 

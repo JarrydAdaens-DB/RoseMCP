@@ -93,6 +93,9 @@ internal static class ProbeKeys
 
 	/// <inheritdoc cref="WinUi"/>
 	public const string ModernUwp = "ModernUwpProbe";
+
+	/// <inheritdoc cref="WinUi"/>
+	public const string Wpf = "WpfProbe";
 }
 
 
@@ -141,6 +144,14 @@ internal sealed class WinUiProbeAttribute : NotInParallelAttribute
 internal sealed class ModernUwpProbeAttribute : NotInParallelAttribute
 {
 	public ModernUwpProbeAttribute() : base([ProbeKeys.ModernUwp, ProbeKeys.LiveApp])
+	{
+	}
+}
+
+/// <summary>The WPF probe, to this test alone.</summary>
+internal sealed class WpfProbeAttribute : NotInParallelAttribute
+{
+	public WpfProbeAttribute() : base([ProbeKeys.Wpf, ProbeKeys.LiveApp])
 	{
 	}
 }
