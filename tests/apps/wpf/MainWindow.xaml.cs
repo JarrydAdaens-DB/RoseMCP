@@ -29,6 +29,8 @@ public partial class MainWindow : Window
 	private SecondWindow? _second;
 	private int _ticks;
 	private int _clicks;
+	private int _presses;
+	private int _releases;
 
 	public MainWindow()
 	{
@@ -144,6 +146,26 @@ public partial class MainWindow : Window
 		Counter.Text = "clicked at tick " + _ticks;
 		Templated.Tag = "clicks: " + ++_clicks;
 	}
+
+	/// <summary>
+	/// Counts a press reaching the button, in <c>TemplatedPointer</c>. A preview event, because it arrives whether
+	/// or not the press goes on to be a click: <c>Click</c> alone cannot tell a release the overlay kept from the app
+	/// from one that reached a button which never saw the press.
+	/// </summary>
+	private void OnTemplatedPress(object sender, System.Windows.Input.MouseButtonEventArgs e)
+	{
+		_presses++;
+		ShowPointer();
+	}
+
+	/// <summary>Counts a release reaching the button, in <c>TemplatedPointer</c>.</summary>
+	private void OnTemplatedRelease(object sender, System.Windows.Input.MouseButtonEventArgs e)
+	{
+		_releases++;
+		ShowPointer();
+	}
+
+	private void ShowPointer() => TemplatedPointer.Text = FormattableString.Invariant($"presses: {_presses}, releases: {_releases}");
 }
 
 /// <summary>The distinctively named exception the live-app tests look for in the event stream.</summary>

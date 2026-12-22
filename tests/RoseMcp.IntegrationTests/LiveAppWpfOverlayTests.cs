@@ -175,10 +175,12 @@ public sealed class LiveAppWpfOverlayTests(WpfProbeApp wpf)
 	}
 
 	/// <summary>
-	/// Armed, a real click on the probe's button picks the element under it and never reaches the app: the button's
-	/// handler would count the click in its <c>Tag</c>, and the Tag stays empty. Select goes idle after the
-	/// pick, the stack under the click names the button, and a later click reaches the app again. Over an open
-	/// popup the click picks the popup's content rather than the window behind it.
+	/// Armed, a real click on the probe's button picks the element under it and never reaches the app: the probe
+	/// counts every press and release that reaches the button, and neither arrives -- the release included, which
+	/// a click handler alone could not show, since a button that never saw the press raises no click whatever
+	/// happens to its release. Select goes idle after the pick, the stack under the click names the button, and a
+	/// later click reaches the app again, counted the same way. Over an open popup the click picks the popup's
+	/// content rather than the window behind it.
 	/// </summary>
 	[Test]
 	[WpfProbe]
@@ -195,6 +197,7 @@ public sealed class LiveAppWpfOverlayTests(WpfProbeApp wpf)
 
 		var tree = await session.ReadXamlTreeAsync(cancellationToken);
 		var button = tree.Nodes.Single(node => node.Name == "Templated");
+		var pointer = tree.Nodes.Single(node => node.Name == "TemplatedPointer");
 
 		var armed = await session.EnterXamlSelectModeAsync(includeAllElements: false, justMyXaml: true, cancellationToken);
 		armed.Armed.ShouldBeTrue($"expected select mode to arm; got: {armed.Detail}");
@@ -204,6 +207,7 @@ public sealed class LiveAppWpfOverlayTests(WpfProbeApp wpf)
 		picked.Candidates.ShouldContain(candidate => candidate.Name == "Templated", $"the stack under the click names the button; got {Names(picked)}");
 		picked.Mode.ShouldBe("idle", "picking is the end of select mode");
 		(await ClicksAsync(session, button.Handle, cancellationToken)).ShouldBeEmpty("the click picked the button and never reached it");
+		(await TextOfAsync(session, pointer.Handle, cancellationToken)).ShouldBe("presses: 0, releases: 0", "neither the press nor the release of a pick reaches the button");
 
 		var (popupX, popupY) = Centre(popup);
 		app.MakeClickable(popupX, popupY);
@@ -223,6 +227,7 @@ public sealed class LiveAppWpfOverlayTests(WpfProbeApp wpf)
 		}
 
 		clicks.ShouldBe("clicks: 1", "with the mode idle the button takes the click, and it is the first the button has had");
+		(await TextOfAsync(session, pointer.Handle, cancellationToken)).ShouldBe("presses: 1, releases: 1", "the probe counts a press and a release that do reach the button");
 		(await session.ClearXamlSelectionAsync(cancellationToken)).Selected.ShouldBeFalse();
 	}
 
@@ -251,6 +256,13 @@ public sealed class LiveAppWpfOverlayTests(WpfProbeApp wpf)
 	{
 		var properties = await session.ReadXamlPropertiesAsync(button, includeDefaults: false, cancellationToken);
 		return properties.Properties.FirstOrDefault(property => property.Name == "Tag")?.Value ?? string.Empty;
+	}
+
+	// The Text of a TextBlock the probe writes to, read through the tap.
+	private static async Task<string> TextOfAsync(LiveAppSession session, ulong textBlock, CancellationToken cancellationToken)
+	{
+		var properties = await session.ReadXamlPropertiesAsync(textBlock, includeDefaults: false, cancellationToken);
+		return properties.Properties.FirstOrDefault(property => property.Name == "Text")?.Value ?? string.Empty;
 	}
 
 	private static string Names(LiveXamlSelection selection) =>

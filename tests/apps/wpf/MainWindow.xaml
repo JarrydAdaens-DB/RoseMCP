@@ -62,7 +62,7 @@
             <Border x:Name="Themed" Background="{DynamicResource ProbeAccent}" Padding="4" Margin="0,0,0,12">
                 <TextBlock Text="themed" Foreground="#FF8FA6BF" FontSize="12" />
             </Border>
-            <Button x:Name="Templated" Content="templated" Margin="0,0,0,12" Click="OnTemplatedClick" />
+            <Button x:Name="Templated" Content="templated" Margin="0,0,0,12" Click="OnTemplatedClick" PreviewMouseDown="OnTemplatedPress" PreviewMouseUp="OnTemplatedRelease" />
             <TextBox x:Name="Entry" Text="entry" Margin="0,0,0,12" />
             <ListBox x:Name="Items" Height="72" Margin="0,0,0,12">
                 <ListBoxItem x:Name="FirstItem" Content="first item" />
@@ -80,6 +80,10 @@
             </Popup>
             <!-- A value a keyed style in this file sets, so a launched app's answer can name the style's line. -->
             <TextBlock x:Name="Styled" Style="{StaticResource ProbeStyle}" Text="styled" Foreground="#FF8FA6BF" FontSize="12" HorizontalAlignment="Center" />
+            <!-- Every press and release that reaches Templated, counted from its preview events, so a test can tell a
+                 click the overlay kept from the app apart from one that merely never completed. Collapsed: it is
+                 read through the tap, never looked at. -->
+            <TextBlock x:Name="TemplatedPointer" Text="presses: 0, releases: 0" Visibility="Collapsed" />
 
         </StackPanel>
     </Grid>
