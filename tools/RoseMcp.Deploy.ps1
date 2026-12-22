@@ -197,20 +197,23 @@ function Get-PackagePath
 {
     <#
         Where a Windows package under $Stage keeps one architecture's own payload (-Rid), the payload
-        every architecture shares (-Shared), or one debug host (-HostRid).
+        every architecture shares (-Shared), one debug host (-HostRid), or the managed taps every debug
+        host shares (-ManagedTaps).
     #>
     param(
         [Parameter(Mandatory)][string] $Stage,
         [string] $Rid,
         [string] $HostRid,
-        [switch] $Shared
+        [switch] $Shared,
+        [switch] $ManagedTaps
     )
 
     $package = (Get-PublishedLayout).package
 
     if ($Shared) { return Join-LayoutPath $Stage, $package.shared }
+    if ($ManagedTaps) { return Join-LayoutPath $Stage, $package.managedTaps }
     if ($HostRid) { return Join-LayoutPath $Stage, (Expand-LayoutPath $package.liveAppHost -HostRid $HostRid) }
-    if (-not $Rid) { throw 'Get-PackagePath needs -Rid, -HostRid or -Shared' }
+    if (-not $Rid) { throw 'Get-PackagePath needs -Rid, -HostRid, -Shared or -ManagedTaps' }
 
     return Join-LayoutPath $Stage, (Expand-LayoutPath $package.runtime -Rid $Rid)
 }
@@ -1132,13 +1135,104 @@ function Assert-PackagedImage
     }
 }
 
+function Get-ClrImageFlags
+{
+    <#
+        The flags out of a managed image's CLR header, or $null for a file with none -- a native image,
+        or something that is not a PE file at all.
+
+        Read by hand rather than through System.Reflection.Metadata, because install.ps1 runs this under
+        Windows PowerShell 5.1 as well, where that assembly is not there to load. The header is found
+        from the optional header's fifteenth data directory (the CLR runtime header), whose address is a
+        virtual one: the section holding it says where that is in the file.
+    #>
+    param([Parameter(Mandatory)][string] $Path)
+
+    $stream = [System.IO.File]::OpenRead($Path)
+    try
+    {
+        $reader = [System.IO.BinaryReader]::new($stream)
+        $stream.Position = 0x3C
+        $signature = $reader.ReadInt32()
+        $stream.Position = $signature
+        if ($reader.ReadUInt32() -ne 0x00004550) { return $null }  # "PE\0\0"
+
+        $null = $reader.ReadUInt16()                 # machine
+        $sections = $reader.ReadUInt16()
+        $stream.Position += 12                       # timestamp, symbol table, symbol count
+        $optionalSize = $reader.ReadUInt16()
+        $null = $reader.ReadUInt16()                 # characteristics
+
+        $optional = $stream.Position
+        $magic = $reader.ReadUInt16()
+        $directories = switch ($magic) { 0x10B { 96 } 0x20B { 112 } default { return $null } }
+
+        $stream.Position = $optional + $directories + (14 * 8)
+        $clrAddress = $reader.ReadUInt32()
+        $clrSize = $reader.ReadUInt32()
+        if ($clrAddress -eq 0 -or $clrSize -eq 0) { return $null }
+
+        $stream.Position = $optional + $optionalSize
+        for ($i = 0; $i -lt $sections; $i++)
+        {
+            $section = $stream.Position
+            $stream.Position = $section + 8
+            $virtualSize = $reader.ReadUInt32()
+            $virtualAddress = $reader.ReadUInt32()
+            $null = $reader.ReadUInt32()             # size of raw data
+            $rawPointer = $reader.ReadUInt32()
+
+            if ($clrAddress -ge $virtualAddress -and $clrAddress -lt ($virtualAddress + $virtualSize))
+            {
+                $stream.Position = $rawPointer + ($clrAddress - $virtualAddress) + 16   # cb, versions, metadata
+                return $reader.ReadUInt32()
+            }
+
+            $stream.Position = $section + 40
+        }
+
+        return $null
+    }
+    finally
+    {
+        $stream.Dispose()
+    }
+}
+
+function Assert-PackagedManagedImage
+{
+    <#
+        That a managed tap is where the layout puts it and is AnyCPU IL: one file every debug host's
+        target can load, whatever its architecture. The machine check a native provider passes cannot
+        apply, because an AnyCPU image reports I386 whichever machine runs it; what says it runs
+        anywhere is the CLR header, IL only and not required to run 32-bit.
+    #>
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][string] $What
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) { throw "the package is missing $What at $Path" }
+
+    $flags = Get-ClrImageFlags $Path
+    if ($null -eq $flags) { throw "the package's $What at $Path is not a managed image." }
+
+    $ilOnly = ($flags -band 0x1) -ne 0
+    $requires32Bit = ($flags -band 0x2) -ne 0
+    if (-not $ilOnly -or $requires32Bit)
+    {
+        throw ("the package's {0} at {1} is not AnyCPU IL (CLR flags 0x{2:X8}), so it would not load into a target of every architecture." -f
+            $What, $Path, $flags)
+    }
+}
+
 function Assert-PackagedRuntime
 {
     <#
         That a Windows package carries everything the published layout says an install for $Rid needs,
         each native piece built for its architecture: every component's executable in that
         architecture's own folder, and a debug host for each architecture its machine can execute, with
-        both XAML providers beside each.
+        both XAML providers beside each and the managed WPF tap, AnyCPU, once beside them all.
 
         Run by packaging, for every architecture packaged, and by install.ps1, for the one it is about
         to lay down. Packaging is as close to the cause as the check can be put; installing is the last
@@ -1220,6 +1314,15 @@ function Assert-PackagedRuntime
             Assert-PackagedImage -Path $dll -Rid $hostRid -What "XAML provider for $hostRid"
             $checked++
         }
+    }
+
+    # Once, not per host: the folder is outside every host's own and AnyCPU, so every host shares it.
+    $managed = $layout.liveAppHost.managedTaps
+    foreach ($file in $managed.files)
+    {
+        $dll = Join-LayoutPath (Get-PackagePath -Stage $Stage -ManagedTaps), $file.file
+        Assert-PackagedManagedImage -Path $dll -What "WPF tap file $($file.file) (without it every WPF app is refused a tap)"
+        $checked++
     }
 
     return $checked

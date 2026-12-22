@@ -83,13 +83,22 @@
         { "project": "RoseMcp.Xaml.Uwp.Tap", "file": "RoseMcp.Xaml.Uwp.Tap.dll" },
         { "project": "RoseMcp.Xaml.WinUi.Tap", "file": "RoseMcp.Xaml.WinUi.Tap.dll" }
       ]
+    },
+    "managedTaps": {
+      "folder": "live-app/wpf-tap",
+      "why": "Relative to the install root, beside the per-architecture host folders, so every host finds it one level up from its own. The WPF tap and the startup hook that brings it into a running app: managed and AnyCPU, so one copy serves every host and every architecture a target can be, and the PE machine check every native provider passes does not apply to them. A host never applies them from here: it copies both into one folder named for their content under local application data first, because every app the hook was applied to holds it open for good and a deploy would fail to overwrite it, and the endpoint the hook starts loads taps only from under the staging root that folder sits in.",
+      "files": [
+        { "project": "RoseMcp.Xaml.Wpf.StartupHook", "file": "RoseMcp.Xaml.Wpf.StartupHook.dll" },
+        { "project": "RoseMcp.Xaml.Wpf.Tap", "file": "RoseMcp.Xaml.Wpf.Tap.dll" }
+      ]
     }
   },
   "package": {
     "runtime": "payload/{rid}",
     "shared": "payload/shared",
     "liveAppHost": "payload/live-app/{host}",
-    "why": "Every Windows architecture in one archive. A runtime's components go under its own folder, and whatever is byte-identical across all of them is moved into shared, which an install lays down first. The debug hosts are packaged once, outside any runtime's folder, since an ARM64 machine's set is a superset of an x64 one's.",
+    "managedTaps": "payload/live-app/wpf-tap",
+    "why": "Every Windows architecture in one archive. A runtime's components go under its own folder, and whatever is byte-identical across all of them is moved into shared, which an install lays down first. The debug hosts are packaged once, outside any runtime's folder, since an ARM64 machine's set is a superset of an x64 one's; the managed taps once beside them, since every host shares the same two files.",
     "scripts": [
       { "file": "install.ps1", "source": "installer" },
       { "file": "RoseMcp.Deploy.ps1", "source": "tools" },

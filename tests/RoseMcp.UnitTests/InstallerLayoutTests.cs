@@ -76,6 +76,20 @@ public sealed partial class InstallerLayoutTests
 	}
 
 	/// <summary>
+	/// The managed WPF tap and its startup hook, once, into the folder every host resolves them from, on every
+	/// machine: they are AnyCPU, so every host of every architecture uses the same two files. Missing, every
+	/// WPF app on that install is refused for want of a tap the zip carries.
+	/// </summary>
+	[Test]
+	public void Lays_down_the_managed_taps_on_every_machine()
+	{
+		var entry = EntryFor(Layout.Package.ManagedTaps);
+
+		entry.DestDir.ShouldBe(App(Layout.LiveAppHost.ManagedTaps.Folder));
+		entry.Check.ShouldBeNull();
+	}
+
+	/// <summary>
 	/// The relay's folder is never copied with the rest of a payload. An install keeps it, with the
 	/// relays running from it, while it holds the relay this package carries; copying over it would
 	/// fail on a file a running relay holds, or replace a relay a session is connected through.
@@ -130,6 +144,7 @@ public sealed partial class InstallerLayoutTests
 		var described = payloads
 			.Concat(payloads.Select(payload => $"{payload}/{Layout.Relay.Folder}"))
 			.Concat(Layout.AllLiveAppHosts.Select(host => PublishedLayout.Expand(Layout.Package.LiveAppHost, host: host)))
+			.Append(Layout.Package.ManagedTaps)
 			.Select(folder => Staged(folder) + @"\*")
 			.ToHashSet(StringComparer.Ordinal);
 

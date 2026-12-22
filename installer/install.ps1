@@ -339,6 +339,12 @@ foreach ($hostRid in Get-LiveAppRuntimes -Rid $rid)
     Copy-Item -Path "$(Get-PackagePath -Stage $Source -HostRid $hostRid)/*" -Destination $hostDir -Recurse -Force
 }
 
+# The WPF tap and its startup hook, once beside the hosts: AnyCPU, so every host above uses the same copy.
+$managedTaps = Join-LayoutPath $Destination, $layout.liveAppHost.managedTaps.folder
+Write-Host '  copying the WPF tap'
+New-Item -ItemType Directory -Force -Path $managedTaps | Out-Null
+Copy-Item -Path "$(Get-PackagePath -Stage $Source -ManagedTaps)/*" -Destination $managedTaps -Recurse -Force
+
 # Beside the payload, so uninstall works from the install rather than from an archive somebody has
 # since deleted -- which is what the Add/Remove Programs entry points at.
 Copy-Item -Path "$PSScriptRoot/install.ps1" -Destination "$Destination/install.ps1" -Force

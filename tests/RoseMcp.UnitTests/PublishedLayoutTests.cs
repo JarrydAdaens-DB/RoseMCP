@@ -49,6 +49,8 @@ public sealed class PublishedLayoutTests : IDisposable
 
 			foreach (var provider in Layout.LiveAppHost.XamlProviders.Files) Stage(ProviderBeside(HostFolder(host), host, provider.File));
 		}
+
+		foreach (var managed in Layout.LiveAppHost.ManagedTaps.Files) Stage(ManagedTap(managed.File));
 	}
 
 	/// <summary>
@@ -214,6 +216,69 @@ public sealed class PublishedLayoutTests : IDisposable
 				Path.GetFullPath(resolved!).ShouldBe(
 					Path.GetFullPath(ProviderBeside(HostFolder(host), host, provider.File)), $"{provider.File} for {host}");
 			}
+		}
+	}
+
+	/// <summary>
+	/// The WPF tap and its startup hook from every host's folder: one copy where the layout puts it, found by
+	/// every architecture's host. A layout that moved the folder and a resolver that still looked beside the
+	/// host folders would leave every WPF app uninspectable on an install, while a checkout's build output
+	/// kept the suite green.
+	/// </summary>
+	[Test]
+	public void Finds_the_managed_taps_from_every_host()
+	{
+		Layout.LiveAppHost.ManagedTaps.Files.ShouldNotBeEmpty();
+
+		foreach (var host in Layout.AllLiveAppHosts)
+		{
+			foreach (var managed in Layout.LiveAppHost.ManagedTaps.Files)
+			{
+				var resolved = ManagedTapPath.Resolve(new ManagedTapLookup(
+					Configured: null,
+					BaseDirectory: HostFolder(host),
+					FileName: managed.File,
+					ProjectName: managed.Project));
+
+				resolved.ShouldNotBeNull($"{managed.File} for {host}");
+				Path.GetFullPath(resolved!).ShouldBe(Path.GetFullPath(ManagedTap(managed.File)), $"{managed.File} for {host}");
+			}
+		}
+	}
+
+	/// <summary>
+	/// Each managed tap is the DLL its project builds, under the target framework the resolver's checkout
+	/// fallback looks for. The host names each file after its project, and the publish copies the file the
+	/// layout names out of that project's output, so a renamed assembly or a retargeted project would
+	/// otherwise ship a folder the host finds nothing in.
+	/// </summary>
+	[Test]
+	public void Names_each_managed_tap_after_the_project_that_builds_it_for_the_framework_the_host_expects()
+	{
+		foreach (var managed in Layout.LiveAppHost.ManagedTaps.Files)
+		{
+			managed.File.ShouldBe(managed.Project + ".dll");
+
+			var project = File.ReadAllText(Checkout.RepositoryFile("src", managed.Project, managed.Project + ".csproj"));
+			project.ShouldContain($"<TargetFramework>{ManagedTapPath.TargetFramework}</TargetFramework>", Case.Sensitive);
+			project.ShouldContain("<PlatformTarget>AnyCPU</PlatformTarget>", Case.Sensitive);
+		}
+	}
+
+	/// <summary>
+	/// The managed taps sit outside every per-architecture folder, so no install lays down a copy per host and
+	/// no packaging step can mistake them for something one architecture built.
+	/// </summary>
+	[Test]
+	public void Keeps_the_managed_taps_out_of_every_host_folder()
+	{
+		var folder = Layout.LiveAppHost.ManagedTaps.Folder;
+		folder.ShouldNotContain("{host}");
+		folder.ShouldNotContain("{rid}");
+
+		foreach (var host in Layout.AllLiveAppHosts)
+		{
+			ManagedTap(string.Empty).ShouldNotStartWith(HostFolder(host) + Path.DirectorySeparatorChar);
 		}
 	}
 
@@ -449,6 +514,9 @@ public sealed class PublishedLayoutTests : IDisposable
 	/// <summary>Where the layout puts a provider built for <paramref name="host"/>, relative to a host's folder.</summary>
 	private static string ProviderBeside(string hostFolder, string host, string file) =>
 		PublishedLayout.Under(hostFolder, PublishedLayout.Expand(Layout.LiveAppHost.XamlProviders.Folder, host: host), file);
+
+	/// <summary>Where the layout puts a managed tap's file, under the staged root.</summary>
+	private string ManagedTap(string file) => PublishedLayout.Under(_root, Layout.LiveAppHost.ManagedTaps.Folder, file);
 
 	/// <summary>
 	/// Every folder a broker runs from, asserted non-empty so a layout that marked none could not pass

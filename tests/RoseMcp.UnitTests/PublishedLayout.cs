@@ -97,7 +97,8 @@ internal sealed record PublishedLayout(
 	/// <param name="Executable">The apphost's name, without an extension.</param>
 	/// <param name="Folder">Its folder relative to the install root, with a <c>{host}</c> placeholder.</param>
 	/// <param name="XamlProviders">The native taps beside each host.</param>
-	public sealed record LiveAppHostLayout(string Project, string Executable, string Folder, XamlProviderLayout XamlProviders);
+	/// <param name="ManagedTaps">The managed WPF tap and its startup hook, one copy beside every host's folder.</param>
+	public sealed record LiveAppHostLayout(string Project, string Executable, string Folder, XamlProviderLayout XamlProviders, ManagedTapLayout ManagedTaps);
 
 	/// <summary>The native XAML providers a debug host injects.</summary>
 	/// <param name="Folder">Relative to the host's own folder, with a <c>{host}</c> placeholder.</param>
@@ -109,12 +110,18 @@ internal sealed record PublishedLayout(
 	/// <param name="File">The DLL's file name.</param>
 	public sealed record XamlProviderFile(string Project, string File);
 
+	/// <summary>The managed taps: AnyCPU, so one folder serves every host.</summary>
+	/// <param name="Folder">Relative to the install root, with no placeholder.</param>
+	/// <param name="Files">The startup hook and the tap, each with the project that builds it.</param>
+	public sealed record ManagedTapLayout(string Folder, IReadOnlyList<XamlProviderFile> Files);
+
 	/// <summary>Where the Windows package keeps each part of an install.</summary>
 	/// <param name="Runtime">One architecture's own payload, with a <c>{rid}</c> placeholder.</param>
 	/// <param name="Shared">The payload every architecture shares, laid down first.</param>
 	/// <param name="LiveAppHost">One debug host, with a <c>{host}</c> placeholder.</param>
+	/// <param name="ManagedTaps">The managed taps, once for every host.</param>
 	/// <param name="Scripts">The files at the root of the package that lay the rest of it down.</param>
-	public sealed record PackageLayout(string Runtime, string Shared, string LiveAppHost, IReadOnlyList<PackageScript> Scripts);
+	public sealed record PackageLayout(string Runtime, string Shared, string LiveAppHost, string ManagedTaps, IReadOnlyList<PackageScript> Scripts);
 
 	/// <summary>A script at the root of the package, and where in the checkout it is copied from.</summary>
 	/// <param name="File">Its file name.</param>

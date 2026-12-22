@@ -221,7 +221,9 @@ function Publish-Tree
 
     if (-not $NoLiveApp)
     {
-        Publish-LiveAppHosts -Into $Into -Folder (Get-PublishedLayout).liveAppHost.folder -HostRids (Get-LiveAppRuntimes -Rid $Rid)
+        $liveApp = (Get-PublishedLayout).liveAppHost
+        Publish-LiveAppHosts -Into $Into -Folder $liveApp.folder -HostRids (Get-LiveAppRuntimes -Rid $Rid)
+        Publish-ManagedTaps -Into (Join-LayoutPath $Into, $liveApp.managedTaps.folder) -Required:$xamlProviderRequired
     }
 }
 
@@ -462,6 +464,56 @@ function Copy-XamlProvider
     Write-Host "  $Project ($platform) -> $Into"
 }
 
+function Publish-ManagedTaps
+{
+    <#
+        The WPF tap and its startup hook, once, into $Into: the install's folder beside the debug hosts
+        when promoting, the package's when packaging.
+
+        Once rather than per host, because both are managed and AnyCPU: every host loads the same two
+        files into a target of any architecture. Published without a runtime identifier for the same
+        reason, into a scratch folder first, because a publish also writes a deps file, a pdb and a
+        runtimeconfig that nothing loads -- the endpoint reads the tap's bytes and the runtime takes the
+        hook by path -- and the layout names only the two DLLs.
+
+        Missing is a warning for promote and fatal for package, as a native provider's build is: a
+        laptop deploy without it still debugs everything but WPF, and a release without it is a product
+        that refuses every WPF app for want of a file.
+    #>
+    param([string] $Into, [switch] $Required)
+
+    $managed = (Get-PublishedLayout).liveAppHost.managedTaps
+    $scratch = "$repo/artifacts/obj/managed-taps"
+
+    try
+    {
+        foreach ($file in $managed.files)
+        {
+            $out = Join-LayoutPath $scratch, $file.project
+            if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+
+            Invoke-Dotnet @('publish', "$repo/src/$($file.project)", '-c', 'Release', '-o', $out) "$($file.project) (AnyCPU)"
+
+            $dll = Join-LayoutPath $out, $file.file
+            if (-not (Test-Path $dll)) { throw "publishing $($file.project) wrote no $($file.file)" }
+
+            New-Item -ItemType Directory -Force -Path $Into | Out-Null
+            Copy-Item $dll $Into -Force
+            Write-Host "  $($file.project) (AnyCPU) -> $Into"
+        }
+    }
+    catch
+    {
+        $message = "the WPF tap could not be published; WPF apps will be refused a visual tree. $($_.Exception.Message)"
+        if ($Required) { throw $message }
+
+        # Cleared for Copy-XamlProvider's reason: a warned-and-continued failure must not become the
+        # script's exit code after a promote that worked.
+        $global:LASTEXITCODE = 0
+        Write-Warning "  $message"
+    }
+}
+
 function Assert-WindowsPackage
 {
     <#
@@ -495,7 +547,7 @@ function Assert-WindowsPackage
     foreach ($rid in $Rids) { $checked += Assert-PackagedRuntime -Stage $Stage -Rid $rid }
 
     $hostRids = Get-PackagedLiveAppRuntimes -Rids $Rids
-    Write-Host ("  layout checked: {0} architecture(s) ({1}), {2} shared debug host(s) ({3}) and {4} XAML provider check(s), all correctly built" -f
+    Write-Host ("  layout checked: {0} architecture(s) ({1}), {2} shared debug host(s) ({3}) and {4} XAML tap check(s), all correctly built" -f
         $Rids.Count, ($Rids -join ', '), $hostRids.Count, ($hostRids -join ', '), $checked)
 }
 
@@ -606,6 +658,7 @@ if ($windowsRids.Count -gt 0)
     # the sets overlap completely: an ARM64 machine can execute all three architectures and an x64
     # machine two of them, so a per-architecture copy would be the same bytes twice.
     Publish-LiveAppHosts -Into $stage -Folder $layout.package.liveAppHost -HostRids (Get-PackagedLiveAppRuntimes -Rids $windowsRids)
+    Publish-ManagedTaps -Into (Get-PackagePath -Stage $stage -ManagedTaps) -Required
 
     # Only with something to compare against. One architecture's payload is trivially identical to
     # itself, and hoisting all of it into shared/ would leave an architecture folder that exists but

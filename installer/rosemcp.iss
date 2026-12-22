@@ -136,6 +136,11 @@ Source: "{#StageDir}\payload\live-app\win-x64\*"; DestDir: "{app}\live-app\win-x
 Source: "{#StageDir}\payload\live-app\win-arm64\*"; DestDir: "{app}\live-app\win-arm64"; Check: IsArm64; \
     Flags: recursesubdirs createallsubdirs ignoreversion
 
+; The WPF tap and its startup hook, beside the debug hosts on every machine. Managed and AnyCPU, so one
+; copy serves every host, which finds it one level up from its own folder.
+Source: "{#StageDir}\payload\live-app\wpf-tap\*"; DestDir: "{app}\live-app\wpf-tap"; \
+    Flags: recursesubdirs createallsubdirs ignoreversion
+
 ; Installed so the uninstaller can stop what it is about to remove, and extracted to {tmp} as well so
 ; the same thing can run before the first file is laid down. The layout goes to {tmp} beside it,
 ; because deciding whether the installed relay stays reads it; removing an install reads nothing.
