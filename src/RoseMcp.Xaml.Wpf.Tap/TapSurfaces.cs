@@ -56,10 +56,10 @@ internal static class TapSurfaces
 
 		foreach (var source in closing)
 		{
-			UiThread.Post(source.Dispatcher, () =>
+			UiThread.Post(source.Dispatcher, () => Overlay.Guard.Run("closing a tap window", () =>
 			{
 				if (!source.IsDisposed) source.Dispose();
-			});
+			}));
 		}
 	}
 }

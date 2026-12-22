@@ -129,8 +129,11 @@ internal static class TapPropertyRows
 			value = element.GetValue(property);
 			text = TapValueText.Render(value, out unavailable);
 		}
-		catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or NotSupportedException)
+		catch (Exception exception)
 		{
+			// Any exception, because a value is the app's own type and its getter, ToString or TypeConverter can
+			// throw whatever it likes: one escaping here would leave the whole element unanswered for one row.
+			TapLog.Write($"{property.OwnerType.Name}.{property.Name} could not be read: {exception.GetType().Name}: {exception.Message}");
 			value = null;
 			text = string.Empty;
 			unavailable = true;
