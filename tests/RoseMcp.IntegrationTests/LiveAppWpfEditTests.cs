@@ -117,6 +117,44 @@ public sealed class LiveAppWpfEditTests(WpfProbeApp wpf)
 	}
 
 	/// <summary>
+	/// An unnamed item of a list, addressed the way its markup counts it, <c>#Items/ListBoxItem[1]</c>. In the visual
+	/// tree a list box's items sit under its template's border, scroll viewer and panel, so the markup's address
+	/// names nothing there; the tap walks a markup path through the logical tree, where the items are the list box's
+	/// own children in markup order. The named first item is read back too and has to be untouched.
+	/// </summary>
+	[Test]
+	[WpfProbe]
+	public async Task Live_edits_an_unnamed_item_by_the_address_its_markup_gives_it()
+	{
+		var cancellationToken = TestContext.Current!.Execution.CancellationToken;
+		await using var app = await AttachedAppAsync(cancellationToken);
+		var session = app.Session;
+
+		var oldXaml = ProbeMarkup();
+		var newXaml = Replaced(oldXaml, "<ListBoxItem Content=\"second item\" />", "<ListBoxItem Content=\"second, edited\" />");
+
+		var applied = await session.ApplyXamlAsync(oldXaml, newXaml, filePath: null, cancellationToken);
+		(applied.Detail is null).ShouldBeTrue($"expected an apply, got detail: {applied.Detail}");
+
+		var edit = Result(applied, "#Items/ListBoxItem[1]", "Content");
+		edit.Status.ShouldBe("applied", Describe(applied));
+		edit.OldValue.ShouldBe("second item");
+
+		var tree = await session.ReadXamlTreeAsync(cancellationToken);
+		var edited = tree.Nodes.Where(node => node.TypeName == "System.Windows.Controls.ListBoxItem").ToList();
+		edited.Count.ShouldBe(3);
+		var contents = new List<string?>();
+		foreach (var item in edited)
+		{
+			var properties = await session.ReadXamlPropertiesAsync(item.Handle, includeDefaults: false, cancellationToken);
+			contents.Add(properties.Properties.FirstOrDefault(property => property.Name == "Content")?.Value);
+		}
+
+		contents.ShouldBe(["first item", "second, edited", "third item"]);
+		edit.Handle.ShouldBe(edited[1].Handle);
+	}
+
+	/// <summary>
 	/// <c>Grid.Row</c> set and read back by the dotted name markup set it by: an attached property is declared on its
 	/// owner, not on the element it is set on, so the tap finds the owner type and its <c>RowProperty</c>. The diff's
 	/// hint for a bare number is a Double, which a row cannot hold, so this also proves the hint gives way to the

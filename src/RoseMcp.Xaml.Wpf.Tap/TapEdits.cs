@@ -26,7 +26,9 @@ namespace RoseMcp.Xaml.Wpf.Tap;
 /// the node list they hold. Not re-read after an add: WPF shows an added child in the visual tree at once, so a
 /// fresh read would renumber the siblings an older markup address counts, and the removal the same diff emits
 /// would land on the element just added. A removal is forgotten from the snapshot at once instead, descendants
-/// included, so the next command in the batch cannot resolve to something the app has let go.
+/// included, so the next command in the batch cannot resolve to something the app has let go. A path is walked
+/// through the logical tree before the snapshot, because a diff counts markup and markup is the logical tree; the
+/// elements this batch attached are left out of that count for the same reason the snapshot is not re-read.
 /// </para>
 /// <para>
 /// Runs on one dispatcher, the one that owns the first element the batch names, and touches nothing on another:
@@ -48,6 +50,7 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 	private const string Applied = "applied";
 
 	private readonly List<object> _built = [];
+	private readonly HashSet<object> _attached = new(ReferenceEqualityComparer.Instance);
 	private readonly List<TapChange> _changes = [];
 
 	/// <summary>The property changes this batch made on elements already in the app, in order. What the change marks draw.</summary>
@@ -108,6 +111,7 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 		}
 
 		_built.Clear();
+		_attached.Clear();
 		return rows.ToString();
 	}
 
@@ -206,7 +210,6 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 		var unresolved = Resolve(command.Target, out handle, out var target);
 		if (unresolved.Length > 0) return unresolved;
 
-		if (!tree.ParentOf(handle, out _)) return "target not found: it is not in the tree snapshot";
 		if (target is not DependencyObject child) return "cannot remove: it has no parent in the tree";
 
 		var parent = LogicalTreeHelper.GetParent(child) ?? (child is Visual ? VisualTreeHelper.GetParent(child) : null);
@@ -294,6 +297,7 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 				if (child is not UIElement element) return $"cannot add: a {child!.GetType().Name} is not a UIElement, and a panel holds only those";
 
 				panel.Children.Insert(Math.Clamp(command.Index, 0, panel.Children.Count), element);
+				_attached.Add(element);
 				return Applied;
 
 			case ItemsControl { ItemsSource: not null }:
@@ -301,6 +305,7 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 
 			case ItemsControl items:
 				items.Items.Insert(Math.Clamp(command.Index, 0, items.Items.Count), child);
+				_attached.Add(child!);
 				return Applied;
 
 			case Decorator decorator when SingleChildSlots:
@@ -308,12 +313,14 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 				if (decorator.Child is not null) return $"cannot add: its Child already holds a {decorator.Child.GetType().Name}, and a {parent.GetType().Name} holds one";
 
 				decorator.Child = content;
+				_attached.Add(content);
 				return Applied;
 
 			case ContentControl control when SingleChildSlots:
 				if (control.Content is not null) return $"cannot add: its Content is already set, and a {parent.GetType().Name} holds one";
 
 				control.Content = child;
+				_attached.Add(child!);
 				return Applied;
 
 			default:
@@ -348,17 +355,37 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 		return Applied;
 	}
 
-	// A target resolved to exactly one live object on this batch's dispatcher, or the reason it was not. An unnamed
-	// root is also found by a type the app's own root derives from, because markup's root is <Window x:Class=...>
-	// while the live root is the app's subclass, MainWindow, which counts under its own local name.
+	// A target resolved to exactly one live object on this batch's dispatcher, or the reason it was not.
+	//
+	// A path is walked through the logical tree first and the snapshot's visual tree after. Every path an apply
+	// carries was counted by the diff over markup, and markup's structure is WPF's logical tree: a window's content,
+	// a panel's children, an items control's items, a border's child. The visual tree puts a control's template
+	// between those -- a window's chrome above its content, a button's template Border beside the Border its markup
+	// holds -- so a markup path walked visually either misses or, worse, lands on a template part of the same type
+	// and reports success. The visual walk stays as the fallback, for a path a live tree read handed out.
+	//
+	// An unnamed root is also found by a type the app's own root derives from, because markup's root is
+	// <Window x:Class=...> while the live root is the app's subclass, MainWindow, which counts under its own name.
 	private string Resolve(string target, out ulong handle, out object? resolved)
 	{
 		resolved = null;
-		var unresolved = tree.Resolve(target, out handle);
-		if (unresolved.Length > 0 && RootByBaseType(target) is { } rewritten) unresolved = tree.Resolve(rewritten, out handle);
-		if (unresolved.Length > 0) return unresolved;
+		handle = 0;
+		var rewritten = RootByBaseType(target);
+		var isPath = !TapTree.IsSlot(target) && (target.Contains('/') || target.Contains('['));
 
-		resolved = TapHandles.Resolve(handle);
+		var logical = isPath ? ResolveLogically(rewritten ?? target) : null;
+		if (logical is not null)
+		{
+			handle = TapHandles.For(logical);
+		}
+		else
+		{
+			var unresolved = tree.Resolve(target, out handle);
+			if (unresolved.Length > 0 && rewritten is not null) unresolved = tree.Resolve(rewritten, out handle);
+			if (unresolved.Length > 0) return unresolved;
+		}
+
+		resolved = logical ?? TapHandles.Resolve(handle);
 		if (resolved is null) return "target not found: the element it names has left the app";
 
 		var elsewhere = resolved is DispatcherObject { Dispatcher: { } owner } && dispatcher is not null && owner != dispatcher;
@@ -396,6 +423,50 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 		}
 
 		return null;
+	}
+
+	// A markup path walked through the logical tree, counting as the diff counts: Type[i] is the i-th logical child
+	// whose local type name is Type, and #name is looked up in the snapshot's name index wherever it appears. The
+	// first segment counts among the snapshot's roots. Elements this batch attached are not counted, for the reason
+	// the snapshot is not re-read after an add: the old markup the removals were addressed in never had them. Null
+	// where any step misses, which sends the caller to the visual walk and its own words for the miss.
+	private object? ResolveLogically(string path)
+	{
+		var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+		object? current = null;
+
+		for (var s = 0; s < segments.Length; s++)
+		{
+			var segment = segments[s];
+			if (segment[0] == '#')
+			{
+				if (tree.Resolve(segment, out var named).Length > 0) return null;
+
+				current = TapHandles.Resolve(named);
+				if (current is null) return null;
+
+				continue;
+			}
+
+			var open = segment.IndexOf('[');
+			if (open <= 0 || !segment.EndsWith(']')) return null;
+			if (!int.TryParse(segment[(open + 1)..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var wanted)) return null;
+
+			var type = segment[..open];
+			var siblings = s == 0
+				? tree.Nodes.Where(node => node.Parent == 0).OrderBy(node => node.ChildIndex).Select(node => TapHandles.Resolve(node.Handle))
+				: current is DependencyObject parent ? LogicalTreeHelper.GetChildren(parent).Cast<object?>() : [];
+
+			current = siblings
+				.OfType<DependencyObject>()
+				.Where(sibling => !_attached.Contains(sibling) && TapTree.LocalType(sibling.GetType().Name) == type)
+				.Skip(wanted)
+				.FirstOrDefault();
+
+			if (current is null) return null;
+		}
+
+		return current;
 	}
 
 	private static bool DerivesFrom(Type type, string baseName)
