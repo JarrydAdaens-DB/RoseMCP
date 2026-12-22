@@ -48,6 +48,12 @@ internal sealed record XamlChannelBounds
 	public TimeSpan Greeting { get; init; } = TimeSpan.FromSeconds(5);
 
 	/// <summary>
+	/// How long the runtime may take to answer a request to apply the WPF tap's startup hook, and then how long the
+	/// endpoint that hook starts may take to appear. A target the debugger holds stopped answers neither.
+	/// </summary>
+	public TimeSpan Hook { get; init; } = TimeSpan.FromSeconds(10);
+
+	/// <summary>
 	/// How long <c>icacls</c> may take to put the AppContainer grants on the work folder. Bounded for
 	/// the same reason as the rest: it is a child process, and a child process that never exits holds
 	/// the call that started it for as long as the host lives.
@@ -80,6 +86,7 @@ internal sealed record XamlChannelBounds
 			Injection = Shorter(defaults.Injection, ceiling),
 			Snapshot = Shorter(defaults.Snapshot, ceiling),
 			Greeting = Shorter(defaults.Greeting, ceiling),
+			Hook = Shorter(defaults.Hook, ceiling),
 			Grant = Shorter(defaults.Grant, ceiling),
 		};
 	}

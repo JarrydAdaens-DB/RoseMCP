@@ -42,7 +42,7 @@ client --stdio--> RoseMcp.Server --http--> RoseMcp.Tray --> the tray's workers
 | `RoseMcp.App` | The RoseMCP app, WinUI 3, one per broker: the RoseMCP window, organised by agent, and an Inspector window per debugged process. A **client** of the broker over the http operator API, owning no session of its own, because a process has one debugger. See [the decision](docs/decisions/one-rosemcp-app-per-broker-holds-every-window.md) and [why an Inspector is a client](docs/decisions/the-inspector-is-a-client-of-the-broker.md). |
 
 Logic goes in `Contracts` only when a test needs it and the host that owns it cannot be referenced.
-`XamlStackModules`, `ToolArgumentShape`, `PathArguments`, `XamlProviderPath`, `ValuePath`,
+`XamlStackModules`, `ToolArgumentShape`, `PathArguments`, `XamlProviderPath`, `ManagedTapPath`, `WpfRuntimeGate`, `DiagnosticsIpc`, `ValuePath`,
 `SymbolLocation`, `HostVersion`, `BuildIdentity`, `BreakpointCondition`, `LogMessageTemplate`, `XamlRequestKind`,
 `SandboxSweep`, `XamlWire`, `TapProtocolRange`, `DroppedInTaps`, `ToolJson` and `ToolFailure` are the whole list, each a pure function over strings or
 JSON -- or, for `ToolFailure`, over the exception a boundary caught -- with the host's own facts passed in. Three of the launchable hosts are `net11.0-windows` or reachable only as a

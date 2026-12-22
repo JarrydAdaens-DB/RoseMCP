@@ -69,6 +69,10 @@ internal sealed class XamlProviderSession(ILogger logger) : IDisposable
 	// of this and _tap is ever set: a target runs one framework.
 	private DroppedInTap? _droppedIn;
 
+	// RoseMCP's WPF tap, as the endpoint route takes it, once this session has staged it. Kept apart from
+	// _droppedIn because the stack stays Wpf rather than becoming Tap: it is in-box, and named by the framework.
+	private DroppedInTap? _wpf;
+
 	private InitializeXamlDiagnosticsEx? _initialise;
 
 	// The XAML framework dll the initialiser is pointed at, resolved from the target, or null where
@@ -174,10 +178,10 @@ internal sealed class XamlProviderSession(ILogger logger) : IDisposable
 	}
 
 	/// <summary>
-	/// The tap serving this session, by the name it goes by in a sentence: <c>UWP</c>, <c>WinUI</c>, or the
+	/// The tap serving this session, by the name it goes by in a sentence: <c>UWP</c>, <c>WinUI</c>, <c>WPF</c>, or the
 	/// framework a dropped-in tap names. <c>XAML</c> until one has been chosen.
 	/// </summary>
-	internal string TapName => _droppedIn?.Name ?? _tap?.Name ?? "XAML";
+	internal string TapName => _droppedIn?.Name ?? _wpf?.Name ?? _tap?.Name ?? "XAML";
 
 	/// <summary>
 	/// Why <paramref name="command"/> -- with <paramref name="item"/>, a mode or an edit kind, where it takes one
@@ -198,13 +202,15 @@ internal sealed class XamlProviderSession(ILogger logger) : IDisposable
 	}
 
 	/// <summary>
-	/// Gets a tap resident in the target by whichever route serves its framework: injection for one an in-box
-	/// tap serves, and the framework's own diagnostics endpoint for one a dropped-in tap serves. Returns null
-	/// once the tap is loaded, or the sentence saying why it is not.
+	/// Gets a tap resident in the target by whichever route serves its framework: injection for one a native in-box
+	/// tap serves, a startup hook and then the endpoint it starts for WPF, and the framework's own diagnostics endpoint
+	/// for one a dropped-in tap serves. Returns null once the tap is loaded, or the sentence saying why it is not.
 	/// </summary>
 	private string? Load(int pid)
 	{
 		if (_stack is null or { Stack: XamlStack.Unknown }) _stack = XamlStackProbe.Detect(pid);
+
+		if (_stack.Stack == XamlStack.Wpf) return LoadWpf(pid);
 
 		return XamlTaps.For(_stack.Stack) is null ? LoadThroughEndpoint(pid) : Inject(pid).Error;
 	}
@@ -256,6 +262,81 @@ internal sealed class XamlProviderSession(ILogger logger) : IDisposable
 			pid,
 			tap.AssemblyPath,
 			handshake.ElapsedMilliseconds);
+
+		_endpointAnswered = true;
+		NoteProviderPipe();
+		return null;
+	}
+
+	/// <summary>
+	/// Loads RoseMCP's WPF tap: refuses a runtime that cannot take a startup hook, stages the hook and the tap, applies
+	/// the hook unless an earlier session left its endpoint listening, waits for that endpoint, then loads the tap
+	/// through it exactly as a dropped-in tap is loaded -- except that the pipe accepts only this host's own protocol,
+	/// because the WPF tap ships with it.
+	/// </summary>
+	private string? LoadWpf(int pid)
+	{
+		if (WpfTapRoute.RuntimeRefusal(pid) is { } refusal) return refusal;
+
+		var (hook, tap, missing) = WpfTapRoute.Resolve();
+		if (missing is not null) return missing;
+
+		string stagedHook;
+		string stagedTap;
+		string workDir;
+		try
+		{
+			(stagedHook, stagedTap) = WpfTapRoute.Stage(hook!, tap!);
+
+			bool fresh;
+			(workDir, fresh) = _sandbox.StageWorkFolder();
+			if (fresh || _pipe is null)
+			{
+				_pipe?.Dispose();
+				_pipe = new XamlProviderPipe(logger);
+				if (_pipe.Listen() is { } failed) return failed;
+			}
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			logger.LogWarning(exception, "Staging the WPF tap failed.");
+			return $"Could not stage the WPF tap: {exception.Message}";
+		}
+
+		_wpf = WpfTapRoute.Tap(stagedTap);
+
+		var endpoint = WpfTapRoute.EndpointPipe(pid);
+		if (TapEndpointClient.Listening(endpoint))
+		{
+			logger.LogInformation("The WPF endpoint {Endpoint} is already listening in pid {Pid}; the startup hook is not applied again.", endpoint, pid);
+		}
+		else
+		{
+			var applying = Stopwatch.StartNew();
+			if (WpfTapRoute.ApplyHook(pid, stagedHook, Bounds.Hook) is { } refused)
+			{
+				logger.LogWarning("The WPF tap's startup hook was not applied to pid {Pid}: {Refusal}", pid, refused);
+				return refused;
+			}
+
+			if (WpfTapRoute.WaitForEndpoint(pid, Bounds.Hook) is { } silent)
+			{
+				logger.LogWarning("No WPF endpoint appeared in pid {Pid}: {Detail}", pid, silent);
+				return silent;
+			}
+
+			logger.LogInformation("Applied the WPF tap's startup hook {Hook} to pid {Pid}; its endpoint listened after {Ms}ms.", stagedHook, pid, applying.ElapsedMilliseconds);
+		}
+
+		var handshake = Stopwatch.StartNew();
+		var loadRefusal = TapEndpointClient.Load(pid, _wpf, $"{workDir}|{_pipe.Name}|{_pipe.Nonce}", Bounds.Endpoint);
+		if (loadRefusal is not null)
+		{
+			logger.LogWarning("The WPF endpoint in pid {Pid} did not load {Path}: {Refusal}", pid, stagedTap, loadRefusal);
+			return loadRefusal;
+		}
+
+		logger.LogInformation("The WPF endpoint in pid {Pid} loaded {Path} in {HandshakeMs}ms.", pid, stagedTap, handshake.ElapsedMilliseconds);
 
 		_endpointAnswered = true;
 		NoteProviderPipe();

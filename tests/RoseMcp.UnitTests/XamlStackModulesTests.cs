@@ -128,6 +128,19 @@ public sealed class XamlStackModulesTests
 	}
 
 	/// <summary>
+	/// A single-file WPF app maps its managed assemblies from the bundle, so PresentationFramework.dll is not among
+	/// its modules; ScreenToGif was observed listing only the native halves.
+	/// </summary>
+	[Test]
+	public void Recognises_a_single_file_wpf_app_by_its_native_wpf_image()
+	{
+		var (stack, evidence) = XamlStackModules.Identify(["ntdll.dll", "PresentationNative_cor3.dll", "wpfgfx_cor3.dll"]);
+
+		stack.ShouldBe(XamlStack.Wpf);
+		evidence.ShouldBe(["wpfgfx_cor3.dll"]);
+	}
+
+	/// <summary>
 	/// Unknown carries no evidence, because there is none: naming the modules that did not match
 	/// would read as a finding about them.
 	/// </summary>

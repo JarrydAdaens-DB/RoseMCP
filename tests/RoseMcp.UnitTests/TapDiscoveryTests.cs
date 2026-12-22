@@ -80,6 +80,9 @@ public sealed class TapDiscoveryTests
 	[Arguments("Uno", "Microsoft.WinUI.dll")]
 	[Arguments("uwp", "Uno.dll")]
 	[Arguments("Uno", "Windows.UI.Xaml.dll")]
+	[Arguments("WPF", "Uno.dll")]
+	[Arguments("Uno", "PresentationFramework.dll")]
+	[Arguments("Uno", "wpfgfx_cor3.dll")]
 	public void A_tap_claiming_a_framework_an_in_box_tap_serves_is_refused_naming_both(string name, string module)
 	{
 		var refusal = DroppedInTaps.Refuse(Contoso with { Name = name, Module = module }, []).ShouldNotBeNull();

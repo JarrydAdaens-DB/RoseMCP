@@ -8,10 +8,8 @@ namespace RoseMcp.LiveApp.Xaml;
 /// through needs AppContainer grants.
 /// <para>
 /// Named a tap rather than a provider because injection is one mechanism, not the concept (#74).
-/// WPF's live diagnostics are managed -- <c>System.Windows.Diagnostics.VisualDiagnostics</c>, gated
-/// on <c>ENABLE_XAML_DIAGNOSTICS_SOURCE_INFO</c> -- so a WPF provider would report through the same
-/// channel without any of the fields below meaning anything. A stack having no tap is therefore a
-/// normal answer, and for WPF it is the permanent one.
+/// WPF's tap is managed and gets in through a startup hook the runtime applies, so none of the fields
+/// below means anything for it: it is served by <see cref="WpfTapRoute"/> rather than by a row here.
 /// </para>
 /// </summary>
 internal sealed record XamlTap

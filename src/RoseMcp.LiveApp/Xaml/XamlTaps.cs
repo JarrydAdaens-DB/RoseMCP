@@ -73,16 +73,13 @@ internal static class XamlTaps
 	};
 
 	/// <summary>
-	/// Why a stack has no tap, as a sentence for the caller. Kept beside the table because the table
-	/// is what knows, and said in full because the cases are not the same kind of answer: one is a
-	/// different mechanism entirely, and one is not knowing what we are looking at.
+	/// Why a stack has no native tap to inject, as a sentence for the caller. Kept beside the table because the
+	/// table is what knows. WPF never asks: it has a tap of its own, loaded by <see cref="WpfTapRoute"/>.
 	/// </summary>
 	public static string NoTapReason(XamlStack stack) => stack switch
 	{
 		XamlStack.Wpf =>
-			"this is a WPF app. WPF's live diagnostics are a managed mechanism "
-				+ "(System.Windows.Diagnostics.VisualDiagnostics) rather than an injected COM tap, so this "
-				+ "path does not serve it.",
+			"this is a WPF app, which RoseMCP's WPF tap serves through a startup hook rather than by injection.",
 
 		_ =>
 			"the XAML framework could not be determined from the target's loaded modules, so there is no "

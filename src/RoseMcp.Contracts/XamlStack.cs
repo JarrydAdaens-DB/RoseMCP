@@ -28,7 +28,7 @@ public enum XamlStack
 	/// <summary>Microsoft.UI.Xaml: WinUI 3, packaged or unpackaged.</summary>
 	WinUi,
 
-	/// <summary>PresentationFramework: WPF, whose live diagnostics are managed rather than a COM tap.</summary>
+	/// <summary>PresentationFramework: WPF on .NET 8 or later, served by RoseMCP's managed WPF tap, which a startup hook brings in.</summary>
 	Wpf,
 
 	/// <summary>

@@ -25,6 +25,7 @@ public static class DroppedInTaps
 	[
 		("UWP", XamlStackModules.Uwp),
 		("WinUI", XamlStackModules.WinUi),
+		("WPF", XamlStackModules.Wpf),
 	];
 
 	/// <summary>

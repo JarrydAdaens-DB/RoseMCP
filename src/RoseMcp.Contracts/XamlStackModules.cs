@@ -28,8 +28,14 @@ public static class XamlStackModules
 	/// </summary>
 	public static IReadOnlyList<string> WinUi { get; } = ["Microsoft.WinUI.dll", "Microsoft.UI.Xaml.dll"];
 
-	/// <summary>WPF, whose live diagnostics are a managed mechanism rather than an injected tap.</summary>
-	public static IReadOnlyList<string> Wpf { get; } = ["PresentationFramework.dll"];
+	/// <summary>
+	/// WPF on .NET, served by RoseMCP's managed WPF tap. <c>PresentationFramework.dll</c> appears where the app
+	/// maps it through the loader as a ReadyToRun image; a single-file app maps its managed assemblies from the
+	/// bundle and lists only its native halves, of which <c>wpfgfx_cor3.dll</c> is loaded by .NET's WPF alone.
+	/// Visual Studio lists it beside <c>clr.dll</c>, so this list does not tell .NET Framework from .NET:
+	/// <see cref="WpfRuntimeGate"/> does.
+	/// </summary>
+	public static IReadOnlyList<string> Wpf { get; } = ["PresentationFramework.dll", "wpfgfx_cor3.dll"];
 
 	/// <summary>
 	/// The stack these loaded modules indicate, with the ones that decided it.
