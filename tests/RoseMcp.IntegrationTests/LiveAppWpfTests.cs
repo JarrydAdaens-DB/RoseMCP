@@ -68,6 +68,61 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 		}
 	}
 
+	/// <summary>
+	/// The tap puts one toolbar over the app, in a window of the app's own process owned by the app's window, and
+	/// it never takes activation: the app's window stays the active one. A session ending leaves the toolbar up,
+	/// and the next session finds it there rather than putting up a second.
+	/// </summary>
+	[Test]
+	[WpfProbe]
+	public async Task Puts_one_toolbar_over_the_app_that_never_activates_and_stays_one_across_sessions()
+	{
+		var cancellationToken = TestContext.Current!.Execution.CancellationToken;
+		var executable = await wpf.TakeAsync(cancellationToken);
+		var bound = TimeSpan.FromSeconds(15);
+
+		using var child = StartProcess(executable);
+		try
+		{
+			await WaitForWindowAsync(child, cancellationToken);
+			var appWindow = child.MainWindowHandle;
+			var target = AttachTo(child.Id);
+
+			await using (var first = CreateManager(new RecordingLoggerFactory()))
+			{
+				var appWasActive = TapWindows.Foreground() == appWindow;
+				var session = await first.StartAsync(target, cancellationToken);
+				session.Describe().State.ShouldBe(LiveAppSessionState.Ready);
+
+				var toolbars = await TapWindows.WaitForAsync(child.Id, TapWindows.WpfToolbarTitle, bound, cancellationToken);
+				toolbars.Count.ShouldBe(1, "the tap puts up exactly one toolbar");
+
+				var toolbar = toolbars[0];
+				TapWindows.RootOwner(toolbar).ShouldBe(appWindow, "the toolbar is owned, through the marks layer, by the app's window, which keeps it above the app");
+				(TapWindows.ExtendedStyle(toolbar) & TapWindows.NoActivate).ShouldNotBe(0, "the toolbar is a window a click does not activate");
+				TapWindows.Foreground().ShouldNotBe(toolbar, "putting the toolbar up does not activate it");
+				if (appWasActive) TapWindows.Foreground().ShouldBe(appWindow, "the app's window stays the active one");
+
+				(await first.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
+			}
+
+			TapWindows.Titled(child.Id, TapWindows.WpfToolbarTitle).Count.ShouldBe(1, "the toolbar outlives the session that put it up");
+
+			await using var second = CreateManager(new RecordingLoggerFactory());
+			var again = await second.StartAsync(target, cancellationToken);
+
+			// The second start queues its install on the app's UI thread and returns; give that time to have run before counting.
+			await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+			TapWindows.Titled(child.Id, TapWindows.WpfToolbarTitle).Count.ShouldBe(1, "a later session finds the toolbar up and puts up no second one");
+
+			(await second.CloseAsync(again.SessionId, cancellationToken)).ShouldBeTrue();
+		}
+		finally
+		{
+			if (!child.HasExited) child.Kill(entireProcessTree: true);
+		}
+	}
+
 	private static async Task WaitForWindowAsync(Process child, CancellationToken cancellationToken)
 	{
 		var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
