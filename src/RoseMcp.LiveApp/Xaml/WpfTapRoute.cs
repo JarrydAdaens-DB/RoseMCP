@@ -245,7 +245,7 @@ internal static class WpfTapRoute
 
 		return XamlChannelBounds.TimedOut("the WPF diagnostics endpoint, after applying the startup hook", bound)
 			+ $" The runtime accepted the hook but nothing listened on {pipe}. Startup hooks do not run in an app published "
-			+ "trimmed or with StartupHookSupport=false; the hook's own log, RoseMcp.Xaml.Wpf.StartupHook.log in the "
+			+ "trimmed, which turns StartupHookSupport off; the hook's own log, RoseMcp.Xaml.Wpf.StartupHook.log in the "
 			+ "temporary folder, says whether it ran.";
 	}
 

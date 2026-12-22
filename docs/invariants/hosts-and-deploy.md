@@ -141,7 +141,22 @@ Read before changing `XamlStackModules`, architecture detection, `tools/deploy.p
   Every executable and provider the layout names is a native image, so none can be deduplicated into
   `shared/` -- two images for different machines are never byte-identical. `Assert-PackagedRuntime`
   therefore looks for each only in its own architecture's folder and checks its PE machine, and
-  reports one found in `shared/` as deduplication matching something it should not have.
+  reports one found in `shared/` as deduplication matching something it should not have. The managed
+  taps are the one exception, and the check knows it: they are AnyCPU IL, which reports I386 on every
+  machine, so `Assert-PackagedManagedImage` checks their CLR header instead -- IL only, not required to
+  run 32-bit -- and never their PE machine. Do not add them to `xamlProviders.files`, whose machine check
+  would refuse them on every host but x86.
+- **WPF is served by RoseMCP's own managed tap, which sits once in an install and is applied only from a
+  staged copy.** The startup hook and the tap (`liveAppHost.managedTaps` in the layout) are published
+  once into `live-app/wpf-tap`, beside the per-architecture host folders, and every host finds them one
+  level up from its own through `ManagedTapPath`: one copy, because they are AnyCPU and load into a
+  target of any architecture. A host never applies the hook from there. Every app it is applied to holds
+  the file open until it exits, so applied from the install it would make the next deploy fail to
+  overwrite it; the host copies both into `BinaryVibrance/RoseMCP/wpf-tap/{version}` under local
+  application data, the folder named for both files' content (`ManagedTapStaging`), and applies from
+  that. The first WPF load in a host sweeps other versions' folders older than an hour, hook first, and
+  keeps any whose hook Windows refuses to delete because an app has it loaded. See
+  [the decision](../decisions/a-wpf-tap-is-loaded-through-a-startup-hook-the-runtime-applies.md).
 - **A build is named by its commit, and every handshake compares commits.** Each host sends
   `BuildIdentity.ToHandshake()` as its `ServerInfo.Version` -- the version with the commit as build
   metadata, and `.dirty` after a dirty build's commit -- and each party that receives one compares it
@@ -166,7 +181,7 @@ Read before changing `XamlStackModules`, architecture detection, `tools/deploy.p
   unless asked to purge.
   <br>
   **A dropped-in tap never serves a framework an in-box tap serves.** The in-box taps are chosen first,
-  by loaded modules as above, and discovery refuses a dropped-in tap that names UWP or WinUI or their
-  modules, naming both. Otherwise one stray assembly in a folder would quietly replace the tap every
-  UWP or WinUI app has been served by, and the first sign would be different answers. See
+  by loaded modules as above, and discovery refuses a dropped-in tap that names UWP, WinUI or WPF or
+  their modules, naming both. Otherwise one stray assembly in a folder would quietly replace the tap
+  every app of that framework has been served by, and the first sign would be different answers. See
   [the decision](../decisions/a-framework-ships-its-own-tap-and-hosts-the-endpoint-that-loads-it.md).

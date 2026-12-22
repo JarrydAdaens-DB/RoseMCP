@@ -113,12 +113,15 @@ because every style in it is `BasedOn` a stock WinUI one and that resolves at pa
 chain. Getting the order wrong fails to parse, and the only symptom is the process disappearing
 during the `App` constructor -- which is why the crash handler landed in the same change.
 
-## Only UWP and WinUI targets get a XAML view
+## Only targets a tap serves get a XAML view
 
 **Decision.** The host probes the target's loaded modules for its `XamlStack` when it establishes the
 session, re-probing while the answer is `Unknown`, and reports the stack with the sentence that
-decided it. The inspector offers a XAML view only for `Uwp` and `WinUi`, and otherwise puts one line in
-the header naming what the target is and why it cannot be inspected.
+decided it. The inspector offers a XAML view for `Uwp`, `WinUi` and `Wpf`, the frameworks RoseMCP ships
+a tap for, and for `Tap`, a framework a dropped-in tap serves; otherwise it puts one line in the header
+naming what the target is and why it cannot be inspected. WPF's tap is managed and loaded through a
+startup hook rather than injected ([why](a-wpf-tap-is-loaded-through-a-startup-hook-the-runtime-applies.md)),
+so the header says it is loaded rather than injected.
 
 **Why probe at establish rather than at the first XAML call.** The probe is a module-list read
 costing microseconds and needing nothing but a pid, and until now it only ran inside the first

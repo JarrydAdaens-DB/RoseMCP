@@ -164,6 +164,21 @@ Read before changing `src/RoseMcp.Xaml.Tap/tap_object.h`, the pipe's wire format
   out of `Microsoft.Internal.FrameworkUdk.dll` rather than `Microsoft.UI.Xaml.dll`, an **absolute**
   path to the tap (`DebugTool.cpp` fail-fasts on a relative one), and the threading above. Attaching
   to a running WinUI 3 app works, and there is a test for it.
+- **The WPF tap is managed, and most of the above is about native code it does not have.** It is not
+  injected, so there is no injection call to stay out of: the runtime applies the startup hook on its
+  diagnostics thread, the hook starts the contract's endpoint, and the endpoint loads the tap and calls
+  `Start` and `Stop` on its own thread, which must never wait on the UI thread: a busy UI would wedge
+  the endpoint every later host gets in through. The tap reads the pipe on a reader thread, serves each
+  request on a pool thread, and does every piece of WPF work through the app's `Dispatcher`, inline when
+  it is already on it and `Invoke` otherwise -- the same rule `RoseTapRunOnUiThread` keeps, for the same
+  reason. It reads the tree on demand for each
+  request rather than keeping a node list from a mutation stream, so there is nothing to advise, stand
+  down or unadvise, and handles stay stable through a weak table instead. Two things outlive every
+  session, as the native tap's DLL does: the hook, in the app's default load context, and the endpoint
+  it started, still listening for the next session. The tap itself is in the endpoint's collectible
+  context, and `Stop()` closes its windows, so a rebuilt tap can replace it without the app restarting;
+  a tap that left its windows up would leave two toolbars in the app after that. See
+  [the decision](../decisions/a-wpf-tap-is-loaded-through-a-startup-hook-the-runtime-applies.md).
 - **The app never speaks first, including when a person presses Ask.** The press goes into a latch
   (`RoseTapAsk`, `g_ask`) and the host collects it with `ask <seen>` once a second. It is the one piece of
   tap state with a lock of its own, because the toolbar writes it on the UI thread and the reader thread
