@@ -65,6 +65,10 @@ public sealed class LiveAppWpfToolTests(WpfProbeApp wpf)
 
 		(await app.DriveAsync($"invoke {SelectChip}", cancellationToken)).ShouldBe($"invoked {SelectChip}");
 		await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+
+		// Idle just before the cancelling press: a Select that armed at once would be toggled off by that press and
+		// read idle at the end too, so only this read tells a running countdown from a broken one.
+		(await session.ReadXamlSelectionAsync(cancellationToken)).Mode.ShouldBe("idle", "half a second into a 3-second countdown, Select is not armed yet");
 		(await app.DriveAsync($"invoke {SelectChip}", cancellationToken)).ShouldBe($"invoked {SelectChip}", "Select is the way out of its own countdown");
 		await Task.Delay(TimeSpan.FromSeconds(4), cancellationToken);
 		(await session.ReadXamlSelectionAsync(cancellationToken)).Mode.ShouldBe("idle", "a cancelled countdown arms nothing");
