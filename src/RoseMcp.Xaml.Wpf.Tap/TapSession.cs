@@ -111,7 +111,15 @@ internal sealed class TapSession : IDisposable
 
 		try
 		{
+			using var bound = UiThread.Request();
 			return command.Serve(new TapRequest(request, command.Verb, this));
+		}
+		catch (UiThreadBusyException busy)
+		{
+			// Empty, as a host's own bound expiring would leave it: the host says it was not answered in time, and
+			// the work it asked for never ran, so asking again later cannot do it twice.
+			TapLog.Write($"'{command.Verb}' was not served: {busy.Message}.");
+			return string.Empty;
 		}
 		catch (Exception exception)
 		{

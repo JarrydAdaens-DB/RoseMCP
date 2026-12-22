@@ -41,18 +41,37 @@ internal sealed class ApplyCommand : TapCommand
 
 		if (commands.Count == 0) return "\n";
 
-		var tree = TapVisualTree.Snapshot();
-		var dispatcher = TapEdits.DispatcherFor(tree, commands);
-
-		var rows = UiThread.Run(dispatcher, () =>
+		string rows;
+		try
 		{
-			var edits = new TapEdits(tree, dispatcher);
-			var answer = edits.Apply(commands);
-			TapChanges.Record(edits.Changes);
-			return answer;
-		});
+			var tree = TapVisualTree.Snapshot();
+			var dispatcher = TapEdits.DispatcherFor(tree, commands);
+
+			rows = UiThread.Run(dispatcher, () =>
+			{
+				var edits = new TapEdits(tree, dispatcher);
+				var answer = edits.Apply(commands);
+				TapChanges.Record(edits.Changes);
+				return answer;
+			});
+		}
+		catch (UiThreadBusyException busy)
+		{
+			TapLog.Write($"Withdrew {commands.Count} command(s) unapplied: {busy.Message}.");
+			return Withdrawn(commands, busy);
+		}
 
 		TapLog.Write($"Applied {commands.Count} command(s).");
 		return rows.Length == 0 ? "\n" : rows;
+	}
+
+	/// <summary>
+	/// A result row for every command of a batch the UI thread never started, each saying it was not applied and
+	/// why. Answered rather than left empty, because an empty reply reads as a batch that may have landed, and this
+	/// one certainly did not: the work was withdrawn before any of it ran, so the edit can be made again.
+	/// </summary>
+	private static string Withdrawn(List<TapApplyCommand> commands, UiThreadBusyException busy)
+	{
+		return string.Concat(commands.Select(command => TapRows.ApplyResult(command, busy.Message, 0, string.Empty) + "\n"));
 	}
 }
