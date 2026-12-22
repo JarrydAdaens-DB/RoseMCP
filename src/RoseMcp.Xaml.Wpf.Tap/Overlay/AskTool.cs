@@ -27,13 +27,6 @@ internal sealed record AskSubject(string Kind, string Readable, ulong Element, u
 /// </summary>
 internal sealed class AskTool : OverlayTool
 {
-	/// <summary>
-	/// The pinned measurement, where the Rulers tool has one: set by that tool, read here only while Rulers is the
-	/// mode. Null, or answering null, where nothing is pinned. Its <see cref="AskSubject.Kind"/> is
-	/// <c>measurement</c>, its sentence the pinned words, its element the anchor and its other the pinned element.
-	/// </summary>
-	public static Func<AskSubject?>? Measurement { get; set; }
-
 	public override IEnumerable<KeyValuePair<ToolbarChipKind, ChipTool>> Chips =>
 	[
 		new(ToolbarChipKind.Ask, new ChipTool
@@ -63,7 +56,10 @@ internal sealed class AskTool : OverlayTool
 	public static AskSubject? About()
 	{
 		var state = OverlayState.Current;
-		if (state.Mode == PointerMode.Rulers && Measurement?.Invoke() is { } measured) return measured;
+		if (state.Mode == PointerMode.Rulers && RulersTool.Current is { Pinned: true } rulers)
+		{
+			return new AskSubject("measurement", rulers.PinnedWords, Pick.Current.Handle, rulers.PinnedHandle, string.Empty);
+		}
 
 		if (ZoomTool.Colour(out var hex, out var at))
 		{

@@ -174,6 +174,50 @@ public sealed class LiveAppWpfToolTests(WpfProbeApp wpf)
 		(await app.DriveAsync($"invoke {MagnifyChip}", cancellationToken)).ShouldBe($"invoked {MagnifyChip}");
 	}
 
+	/// <summary>
+	/// In rulers mode with a measurement pinned, Ask is about the measurement before anything else: the anchor and
+	/// the pinned element by handle, and the pinned words. The anchor is the Pane, picked by handle; the pin is a
+	/// real click on the templated button.
+	/// </summary>
+	[Test]
+	[WpfProbe]
+	public async Task Ask_chip_asks_about_a_pinned_measurement_first()
+	{
+		var cancellationToken = TestContext.Current!.Execution.CancellationToken;
+		await using var app = await AttachedAppAsync(reportLayout: true, cancellationToken);
+		var session = app.Session;
+		await app.WaitForToolbarAsync(cancellationToken);
+
+		var templated = await app.LayoutOfAsync("Templated", cancellationToken);
+		var x = templated[0] + (templated[2] / 2);
+		var y = templated[1] + (templated[3] / 2);
+		app.MakeClickable(x, y);
+
+		var tree = await session.ReadXamlTreeAsync(cancellationToken);
+		var pane = tree.Nodes.Single(node => node.Name == "Pane");
+		(await session.SelectXamlElementAsync(pane.Handle, cancellationToken)).Selected.ShouldBeTrue();
+		(await session.EnterXamlSelectModeAsync(includeAllElements: false, justMyXaml: true, arm: true, cancellationToken, mode: "rulers")).Armed.ShouldBeTrue();
+
+		RealPointer.MoveTo(x - 2, y - 2);
+		await Task.Delay(TimeSpan.FromMilliseconds(150), cancellationToken);
+		RealPointer.MoveTo(x, y);
+		await Task.Delay(TimeSpan.FromMilliseconds(150), cancellationToken);
+		if (!RealPointer.Click()) MachineLimit.Reached("Windows took no input from SendInput: the desktop is locked or not interactive.");
+		await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
+
+		(await WaitForDriveAsync(app, $"invoke {AskChip}", $"invoked {AskChip}", cancellationToken)).ShouldBe($"invoked {AskChip}");
+
+		var ask = await WaitForAskAsync(session, after: 0, cancellationToken);
+		ask.ShouldNotBeNull("the host collects the press within a few seconds");
+		ask!.Kind.ShouldBe("measurement", $"a pinned measurement comes first; got: {ask.Readable}");
+		ask.Element.ShouldBe(pane.Handle, "the measurement's element is its anchor, the pick");
+		ask.OtherElement.ShouldNotBeNull();
+		ask.OtherElement!.Value.ShouldNotBe(pane.Handle);
+		ask.Readable.ShouldStartWith("the measurement from Border · Pane to ");
+
+		(await session.EnterXamlSelectModeAsync(includeAllElements: false, justMyXaml: true, arm: false, cancellationToken)).Mode.ShouldBe("idle");
+	}
+
 	private static async Task<LiveXamlSelection> WaitForModeAsync(LiveAppSession session, string mode, TimeSpan bound, CancellationToken cancellationToken)
 	{
 		var deadline = DateTime.UtcNow + bound;
