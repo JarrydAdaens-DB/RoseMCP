@@ -45,6 +45,8 @@ internal sealed class DelayMenu
 	private readonly List<(int Seconds, Button Button, Rectangle Bar)> _rows = [];
 	private readonly HwndSourceHook _hook;
 	private readonly InputManager _input;
+	private bool _shielded;
+	private bool _draining;
 
 	/// <summary>Builds the menu's window, owned by the toolbar and hidden.</summary>
 	/// <param name="overlay">The overlay whose toolbar owns it.</param>
@@ -121,7 +123,7 @@ internal sealed class DelayMenu
 		foreach (var (seconds, _, bar) in _rows) bar.Visibility = seconds == current ? Visibility.Visible : Visibility.Collapsed;
 
 		IsOpen = true;
-		_input.PreProcessInput += Shield;
+		AttachShield();
 		Place(chip);
 		Win32.ShowWindow(Source.Handle, Win32.SwShowNoActivate);
 
@@ -137,7 +139,7 @@ internal sealed class DelayMenu
 		if (!IsOpen) return;
 
 		IsOpen = false;
-		_input.PreProcessInput -= Shield;
+		if (!_draining) DetachShield();
 
 		if (!Source.IsDisposed)
 		{
@@ -180,6 +182,8 @@ internal sealed class DelayMenu
 	public void Dispose()
 	{
 		Close();
+		_draining = false;
+		DetachShield();
 		TapSurfaces.Remove(Source);
 		if (Source.IsDisposed) return;
 
@@ -265,14 +269,32 @@ internal sealed class DelayMenu
 
 	/// <summary>
 	/// The shield: while the menu is open, a press anywhere on the app's UI thread that is not on the menu is taken
-	/// before anything sees it, and closes the menu.
+	/// before anything sees it, and closes the menu. The shield then stays up, with the menu closed, and takes every
+	/// press and release until the press it took has come up -- the release too, because a release nothing pressed
+	/// for is not harmless: an unhandled right-button release opens the app's own context menu, and an app's
+	/// <c>MouseUp</c> handlers fire on it.
 	/// </summary>
 	private void Shield(object sender, PreProcessInputEventArgs e) => Guard.Run("delay menu shield", () =>
 	{
-		if (!IsOpen) return;
-
 		var input = e.StagingItem.Input;
 		var routed = input.RoutedEvent;
+
+		if (_draining)
+		{
+			var isButton = routed == Mouse.PreviewMouseDownEvent || routed == Mouse.PreviewMouseUpEvent
+				|| routed == Stylus.PreviewStylusDownEvent || routed == Stylus.PreviewStylusUpEvent;
+			if (isButton) e.Cancel();
+
+			// The stylus's own release, or the mouse with every button up, ends it -- the second also covering a
+			// release made over another window, which this thread never hears, at the next move.
+			var isMouse = routed == Mouse.PreviewMouseUpEvent || routed == Mouse.PreviewMouseMoveEvent;
+			var released = routed == Stylus.PreviewStylusUpEvent || (isMouse && NoButtonDown(input as MouseEventArgs));
+			if (released) StopDraining();
+			return;
+		}
+
+		if (!IsOpen) return;
+
 		var isPress = routed == Mouse.PreviewMouseDownEvent || routed == Stylus.PreviewStylusDownEvent;
 		if (!isPress) return;
 
@@ -282,8 +304,69 @@ internal sealed class DelayMenu
 		if (ReferenceEquals(source, Source)) return;
 
 		e.Cancel();
+		_draining = true;
 		Close();
 	});
+
+	/// <summary>
+	/// Whether no mouse button is down once this event is through: the button a release names counts as up, whatever
+	/// the device reports for it while the release is still being processed.
+	/// </summary>
+	private static bool NoButtonDown(MouseEventArgs? mouse)
+	{
+		if (mouse is null) return true;
+
+		if (mouse is MouseButtonEventArgs button && button.ButtonState == MouseButtonState.Released)
+		{
+			// The button that came up is up; the others are read as they are.
+			return OthersReleased(mouse, button.ChangedButton);
+		}
+
+		return OthersReleased(mouse, null);
+	}
+
+	private static bool OthersReleased(MouseEventArgs mouse, MouseButton? except)
+	{
+		MouseButton[] buttons = [MouseButton.Left, MouseButton.Right, MouseButton.Middle, MouseButton.XButton1, MouseButton.XButton2];
+		foreach (var button in buttons)
+		{
+			if (button == except) continue;
+
+			var state = button switch
+			{
+				MouseButton.Left => mouse.LeftButton,
+				MouseButton.Right => mouse.RightButton,
+				MouseButton.Middle => mouse.MiddleButton,
+				MouseButton.XButton1 => mouse.XButton1,
+				_ => mouse.XButton2,
+			};
+			if (state == MouseButtonState.Pressed) return false;
+		}
+
+		return true;
+	}
+
+	private void StopDraining()
+	{
+		_draining = false;
+		if (!IsOpen) DetachShield();
+	}
+
+	private void AttachShield()
+	{
+		if (_shielded) return;
+
+		_shielded = true;
+		_input.PreProcessInput += Shield;
+	}
+
+	private void DetachShield()
+	{
+		if (!_shielded) return;
+
+		_shielded = false;
+		_input.PreProcessInput -= Shield;
+	}
 
 	/// <summary>Another app taking the foreground closes the menu, which nothing on this thread would otherwise hear.</summary>
 	private nint OnMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
