@@ -107,33 +107,72 @@ public sealed class LiveAppWpfToolTests(WpfProbeApp wpf)
 	}
 
 	/// <summary>
-	/// Magnify's Scale puts a scale transform on the app's own content while it is on, and leaving it puts the
-	/// content back exactly as it was: the probe's content has no transform of its own, so none is left set.
+	/// Magnify's Scale puts a scale transform on the app's own content while it is on, about the real pointer, and
+	/// leaving it puts the content back exactly as it was. The probe's content has a transform of its own and an
+	/// origin bound to its <c>Tag</c>: both have to come back, and the origin has to come back as the binding rather
+	/// than a copy of its value, which only a change to the <c>Tag</c> afterwards can tell apart.
 	/// </summary>
 	[Test]
 	[WpfProbe]
 	public async Task Magnify_scale_transforms_the_app_content_and_puts_it_back()
 	{
 		var cancellationToken = TestContext.Current!.Execution.CancellationToken;
-		await using var app = await AttachedAppAsync(reportLayout: false, cancellationToken);
+		await using var app = await AttachedAppAsync(reportLayout: true, cancellationToken);
 		var session = app.Session;
 		await app.WaitForToolbarAsync(cancellationToken);
 
 		var tree = await session.ReadXamlTreeAsync(cancellationToken);
 		var root = tree.Nodes.Single(node => node.Name == "RootGrid");
-		(await LocalTransformAsync(session, root.Handle, cancellationToken)).ShouldBeNull("the probe's content starts with no transform of its own");
+		var transform = await PropertyAsync(session, root.Handle, "RenderTransform", cancellationToken);
+		var origin = await PropertyAsync(session, root.Handle, "RenderTransformOrigin", cancellationToken);
+		transform.ShouldNotBeNull("the probe's content has a transform of its own");
+		transform!.ValueType.ShouldBe("System.Windows.Media.TranslateTransform");
+		origin.ShouldNotBeNull("the probe's content has an origin of its own");
+		origin!.Value.ShouldBe("0.25,0.75");
+
+		var pane = await app.LayoutOfAsync("Pane", cancellationToken);
+		var x = pane[0] + (pane[2] / 3);
+		var y = pane[1] + (pane[3] / 2);
+		app.MakeClickable(x, y);
 
 		(await app.DriveAsync($"name {ScaleChip}", cancellationToken)).ShouldBe("missing", "the zoom row is hidden until Magnify is on");
 		(await app.DriveAsync($"invoke {MagnifyChip}", cancellationToken)).ShouldBe($"invoked {MagnifyChip}");
 		(await WaitForDriveAsync(app, $"invoke {ScaleChip}", $"invoked {ScaleChip}", cancellationToken)).ShouldBe($"invoked {ScaleChip}", "Magnify shows its row");
 
-		var scaled = await LocalTransformAsync(session, root.Handle, cancellationToken);
+		// Moves, as a person's pointer arrives, so the scale's origin follows it.
+		RealPointer.MoveTo(x - 3, y);
+		await Task.Delay(TimeSpan.FromMilliseconds(150), cancellationToken);
+		RealPointer.MoveTo(x, y);
+		await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
+
+		var scaled = await PropertyAsync(session, root.Handle, "RenderTransform", cancellationToken);
 		scaled.ShouldNotBeNull("Scale puts a transform on the app's content");
 		scaled!.Provenance.ShouldBe("Local");
+		scaled.ValueType.ShouldBe("System.Windows.Media.ScaleTransform");
+		var moved = await PropertyAsync(session, root.Handle, "RenderTransformOrigin", cancellationToken);
+		moved.ShouldNotBeNull();
+		moved!.Value.ShouldNotBe(origin.Value, "the scale grows about the pointer, so the origin moves to it");
 
 		(await app.DriveAsync($"invoke {MagnifyChip}", cancellationToken)).ShouldBe($"invoked {MagnifyChip}");
-		var restored = await LocalTransformAsync(session, root.Handle, cancellationToken);
-		restored.ShouldBeNull($"turning Magnify off puts the content back as it was; found {restored?.Value}");
+
+		var restored = await PropertyAsync(session, root.Handle, "RenderTransform", cancellationToken);
+		restored.ShouldNotBeNull("turning Magnify off puts the app's own transform back");
+		restored!.ValueType.ShouldBe(transform.ValueType, $"turning Magnify off puts the content back as it was; found {restored.Value}");
+		restored.Provenance.ShouldBe(transform.Provenance);
+		var back = await PropertyAsync(session, root.Handle, "RenderTransformOrigin", cancellationToken);
+		back.ShouldNotBeNull();
+		back!.Value.ShouldBe(origin.Value, "the origin comes back as it was");
+		back.Provenance.ShouldBe(origin.Provenance);
+
+		var oldXaml = File.ReadAllText(Path.Combine(TestToolchain.RepositoryRoot(), "tests", "apps", "wpf", "MainWindow.xaml"));
+		oldXaml.ShouldContain("Tag=\"0.25,0.75\"", Case.Sensitive, "the probe's root holds the Tag its origin is bound to");
+		var newXaml = oldXaml.Replace("Tag=\"0.25,0.75\"", "Tag=\"0.5,0.5\"", StringComparison.Ordinal);
+		var applied = await session.ApplyXamlAsync(oldXaml, newXaml, filePath: null, cancellationToken);
+		(applied.Detail is null).ShouldBeTrue($"expected an apply, got detail: {applied.Detail}");
+
+		var following = await PropertyAsync(session, root.Handle, "RenderTransformOrigin", cancellationToken);
+		following.ShouldNotBeNull();
+		following!.Value.ShouldBe("0.5,0.5", "the origin is bound again rather than left as a copy, so it follows the Tag");
 	}
 
 	/// <summary>
@@ -260,12 +299,12 @@ public sealed class LiveAppWpfToolTests(WpfProbeApp wpf)
 		return answer;
 	}
 
-	/// <summary>The <c>RenderTransform</c> set on <paramref name="handle"/> other than by default, or null where it has none.</summary>
-	private static async Task<LiveXamlProperty?> LocalTransformAsync(LiveAppSession session, ulong handle, CancellationToken cancellationToken)
+	/// <summary>The property <paramref name="name"/> set on <paramref name="handle"/> other than by default, or null where it is not.</summary>
+	private static async Task<LiveXamlProperty?> PropertyAsync(LiveAppSession session, ulong handle, string name, CancellationToken cancellationToken)
 	{
 		var properties = await session.ReadXamlPropertiesAsync(handle, includeDefaults: false, cancellationToken);
 		(properties.Detail is null).ShouldBeTrue($"expected properties, got detail: {properties.Detail}");
-		return properties.Properties.FirstOrDefault(property => property.Name == "RenderTransform");
+		return properties.Properties.FirstOrDefault(property => property.Name == name);
 	}
 
 	private async Task<AttachedApp> AttachedAppAsync(bool reportLayout, CancellationToken cancellationToken)

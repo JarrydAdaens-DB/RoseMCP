@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
@@ -56,7 +57,8 @@ internal sealed class ZoomTool : OverlayTool
 	private static string _colourHex = string.Empty;
 	private static Point _colourAt = new(-1, -1);
 
-	private readonly List<SavedTransform> _saved = [];
+	private SavedTransform? _saved;
+	private WeakReference<UIElement>? _refused;
 	private TapOverlay? _overlay;
 	private Action? _redraw;
 	private Action<OverlayPointer>? _moved;
@@ -268,24 +270,55 @@ internal sealed class ZoomTool : OverlayTool
 
 	private void ApplyTransform()
 	{
-		if (ScaleTarget() is not { } target)
+		_transformed = true;
+		if (Retarget() is not { } saved) return;
+
+		saved.Scale(_factor);
+		UpdateOrigin();
+		Remeasure(saved.Element);
+	}
+
+	/// <summary>
+	/// Brings what is scaled into line with what the window shows now, and returns it; null where there is nothing
+	/// the scale may touch. An app is free to replace its window's content while the scale is on -- a login view
+	/// giving way to the main one, a navigation shell -- so the target is looked up again on every apply and every
+	/// pointer move: content that has been replaced is put back and let go at once, rather than kept alive and
+	/// restored only on exit, and the content that replaced it is saved and scaled in its own right. Without this,
+	/// the new content keeps the scale for the life of the app, and nothing remembers what it had before.
+	/// </summary>
+	private SavedTransform? Retarget()
+	{
+		var target = ScaleTarget();
+		if (_saved is { } old && !ReferenceEquals(old.Element, target))
+		{
+			_saved = null;
+			old.Restore();
+			Remeasure(old.Element);
+			TapLog.Write("The app replaced the content Zoom was scaling; that content is back as it was.");
+		}
+
+		if (_saved is not null) return _saved;
+
+		if (target is null)
 		{
 			TapLog.Write("Zoom found no app content to scale.");
-			return;
+			return null;
 		}
 
-		// Saved on the way in and restored on the way out, rather than cleared: an app is free to have a transform
-		// of its own, and clearing it on exit would be a change nobody asked for. The local value is what is saved,
-		// so a transform the app's style sets comes back by the style rather than as a copy.
-		if (!_transformed)
+		if (_refused is not null && _refused.TryGetTarget(out var refused) && ReferenceEquals(refused, target)) return null;
+
+		_saved = SavedTransform.Take(target, out var refusal);
+		if (_saved is not null)
 		{
-			_saved.Add(new SavedTransform(target, target.ReadLocalValue(UIElement.RenderTransformProperty), target.ReadLocalValue(UIElement.RenderTransformOriginProperty)));
-			_transformed = true;
+			_saved.Scale(_factor);
+			return _saved;
 		}
 
-		target.RenderTransform = new ScaleTransform(_factor, _factor);
-		UpdateOrigin();
-		Remeasure(target);
+		// Remembered weakly, so the refusal is said once rather than on every pointer move, without holding on to
+		// content the app may be about to replace.
+		_refused = new WeakReference<UIElement>(target);
+		TapLog.Write($"Zoom will not scale the app's {target.GetType().Name}: {refusal}");
+		return null;
 	}
 
 	/// <summary>
@@ -297,38 +330,31 @@ internal sealed class ZoomTool : OverlayTool
 	private void UpdateOrigin()
 	{
 		if (!_transformed || !PointerInside() || _overlay is null) return;
+		if (Retarget() is not { } saved) return;
 
 		var extent = _overlay.Extent;
-		foreach (var saved in _saved)
-		{
-			var width = saved.Element is FrameworkElement { ActualWidth: > 0 } sized ? sized.ActualWidth : extent.Width;
-			var height = saved.Element is FrameworkElement { ActualHeight: > 0 } tall ? tall.ActualHeight : extent.Height;
-			var x = width > 0 ? Math.Clamp(_lensAt.X / width, 0.0, 1.0) : 0.5;
-			var y = height > 0 ? Math.Clamp(_lensAt.Y / height, 0.0, 1.0) : 0.5;
-			saved.Element.RenderTransformOrigin = new Point(x, y);
-			Remeasure(saved.Element);
-		}
+		var width = saved.Element is FrameworkElement { ActualWidth: > 0 } sized ? sized.ActualWidth : extent.Width;
+		var height = saved.Element is FrameworkElement { ActualHeight: > 0 } tall ? tall.ActualHeight : extent.Height;
+		var x = width > 0 ? Math.Clamp(_lensAt.X / width, 0.0, 1.0) : 0.5;
+		var y = height > 0 ? Math.Clamp(_lensAt.Y / height, 0.0, 1.0) : 0.5;
+		saved.Origin.Write(saved.Element, new Point(x, y));
+		Remeasure(saved.Element);
 	}
 
+	/// <summary>Puts the scaled content back. Whatever a restore does, nothing is left saved, so a failure here never becomes the next entry's "original".</summary>
 	private void ClearTransform()
 	{
 		if (!_transformed) return;
 
 		_transformed = false;
-		foreach (var saved in _saved)
-		{
-			Restore(saved.Element, UIElement.RenderTransformProperty, saved.Transform);
-			Restore(saved.Element, UIElement.RenderTransformOriginProperty, saved.Origin);
-			Remeasure(saved.Element);
-		}
+		_refused = null;
 
-		_saved.Clear();
-	}
+		var saved = _saved;
+		_saved = null;
+		if (saved is null) return;
 
-	private static void Restore(UIElement element, DependencyProperty property, object local)
-	{
-		if (local == DependencyProperty.UnsetValue) element.ClearValue(property);
-		else element.SetValue(property, local);
+		saved.Restore();
+		Remeasure(saved.Element);
 	}
 
 	/// <summary>
@@ -651,6 +677,123 @@ internal sealed class ZoomTool : OverlayTool
 		overlay.Marks.Lens.Children.Add(_lens);
 	}
 
-	/// <summary>What an element had before the scale replaced it: its own local values, or unset where it had none.</summary>
-	private sealed record SavedTransform(UIElement Element, object Transform, object Origin);
+	/// <summary>One element the scale is on, and what its transform and origin were before it.</summary>
+	private sealed class SavedTransform(UIElement element, SavedProperty transform, SavedProperty origin)
+	{
+		public UIElement Element { get; } = element;
+
+		public SavedProperty Transform { get; } = transform;
+
+		public SavedProperty Origin { get; } = origin;
+
+		/// <summary>
+		/// Saves <paramref name="element"/>'s transform and origin, or refuses, saying why in
+		/// <paramref name="refusal"/>, where either cannot be put back exactly; nothing is changed by a refusal.
+		/// </summary>
+		public static SavedTransform? Take(UIElement element, out string refusal)
+		{
+			if (!SavedProperty.CanTake(element, UIElement.RenderTransformProperty, out refusal)) return null;
+			if (!SavedProperty.CanTake(element, UIElement.RenderTransformOriginProperty, out refusal)) return null;
+
+			return new SavedTransform(element, SavedProperty.Take(element, UIElement.RenderTransformProperty), SavedProperty.Take(element, UIElement.RenderTransformOriginProperty));
+		}
+
+		public void Scale(int factor) => Transform.Write(Element, new ScaleTransform(factor, factor));
+
+		/// <summary>Puts both back, each on its own: an origin that cannot be restored does not keep the transform from being restored, nor the other way round.</summary>
+		public void Restore()
+		{
+			Transform.Restore(Element);
+			Origin.Restore(Element);
+		}
+	}
+
+	/// <summary>
+	/// One dependency property's local value before the scale wrote it, and what the scale last wrote, so it can be
+	/// put back exactly.
+	/// <para>
+	/// The local value is what is saved, so a transform the app's style sets comes back by the style rather than as
+	/// a copy. A binding is saved as the binding it was made from and cleared before anything is written: writing
+	/// over a two-way binding would push the scale into the app's own data, and a binding expression cannot be set
+	/// back once detached -- WPF throws -- so it is restored by binding again. A local value set by any other
+	/// expression, a <c>DynamicResource</c> or a <c>TemplateBinding</c>, has no public way back, and an animated
+	/// property would hide whatever is written under the animation; both are refused.
+	/// </para>
+	/// </summary>
+	private sealed class SavedProperty
+	{
+		private readonly DependencyProperty _property;
+		private readonly object _local;
+		private readonly BindingBase? _binding;
+		private object _written;
+
+		private SavedProperty(DependencyProperty property, object local, BindingBase? binding, object written)
+		{
+			_property = property;
+			_local = local;
+			_binding = binding;
+			_written = written;
+		}
+
+		public static bool CanTake(UIElement element, DependencyProperty property, out string refusal)
+		{
+			refusal = string.Empty;
+			if (DependencyPropertyHelper.GetValueSource(element, property).IsAnimated)
+			{
+				refusal = $"its {property.Name} is animated, and a scale written under an animation would not show";
+				return false;
+			}
+
+			var local = element.ReadLocalValue(property);
+			if (local is Expression and not BindingExpressionBase)
+			{
+				refusal = $"its {property.Name} is set by a {local.GetType().Name}, which could not be put back exactly afterwards";
+				return false;
+			}
+
+			return true;
+		}
+
+		/// <summary>Saves the property, clearing a binding on it so nothing written later reaches the binding's source.</summary>
+		public static SavedProperty Take(UIElement element, DependencyProperty property)
+		{
+			var local = element.ReadLocalValue(property);
+			var binding = (local as BindingExpressionBase)?.ParentBindingBase;
+			if (binding is not null) BindingOperations.ClearBinding(element, property);
+
+			return new SavedProperty(property, local, binding, element.ReadLocalValue(property));
+		}
+
+		public void Write(UIElement element, object value)
+		{
+			element.SetValue(_property, value);
+			_written = element.ReadLocalValue(_property);
+		}
+
+		/// <summary>
+		/// Puts the saved value back, unless the app has set the property itself since the scale last wrote it, in
+		/// which case the app's value stands. Where putting it back fails, the property is cleared instead, so the
+		/// scale is never left on the app.
+		/// </summary>
+		public void Restore(UIElement element)
+		{
+			try
+			{
+				if (!Equals(element.ReadLocalValue(_property), _written))
+				{
+					TapLog.Write($"The app set {_property.Name} itself while Zoom was scaling it; its value stands.");
+					return;
+				}
+
+				if (_binding is not null) BindingOperations.SetBinding(element, _property, _binding);
+				else if (_local == DependencyProperty.UnsetValue) element.ClearValue(_property);
+				else element.SetValue(_property, _local);
+			}
+			catch (Exception exception)
+			{
+				TapLog.Write($"Zoom could not put {_property.Name} back as it was, so it is cleared instead: {exception}");
+				Guard.Run("zoom clearing " + _property.Name, () => element.ClearValue(_property));
+			}
+		}
+	}
 }

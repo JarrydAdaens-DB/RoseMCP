@@ -14,7 +14,13 @@
          The additions below Themed are WPF's own: a templated Button, a TextBox and a ListBox whose items
          are containers built from templates, a ContextMenu, a Popup, and a second top-level window, so
          that every kind of root a WPF tree can have is here to read. -->
-    <Grid x:Name="RootGrid" Background="#FF101418">
+    <!-- RootGrid's transform and origin change nothing on screen; they are here so Magnify's Scale has something of the
+         app's own to put back: a local transform, and an origin bound to the Tag, which only a restore that binds
+         again rather than copying the value keeps following. -->
+    <Grid x:Name="RootGrid" Background="#FF101418" Tag="0.25,0.75" RenderTransformOrigin="{Binding Tag, RelativeSource={RelativeSource Self}}">
+        <Grid.RenderTransform>
+            <TranslateTransform x:Name="RootShift" />
+        </Grid.RenderTransform>
         <Grid.Resources>
             <SolidColorBrush x:Key="ProbeAccent" Color="#FF445566" />
             <Style x:Key="ProbeStyle" TargetType="TextBlock">
