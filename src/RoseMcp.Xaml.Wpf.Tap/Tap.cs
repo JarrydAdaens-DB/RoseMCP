@@ -1,3 +1,5 @@
+using RoseMcp.Xaml.Wpf.Tap.Overlay;
+
 namespace RoseMcp.Xaml.Wpf.Tap;
 
 /// <summary>
@@ -25,7 +27,8 @@ public static class Tap
 	/// <summary>
 	/// Starts a session for a host, from the startup data the endpoint was handed: <c>workDir|pipeName|key</c>.
 	/// Any earlier session is ended first. Returns once the host has been greeted, and throws, so the endpoint
-	/// says why to the host, when the data is malformed or the pipe cannot be reached.
+	/// says why to the host, when the data is malformed or the pipe cannot be reached. The toolbar is put up on
+	/// the app's UI thread afterwards, without waiting, unless an earlier session already put it up.
 	/// </summary>
 	public static void Start(string startupData)
 	{
@@ -45,6 +48,7 @@ public static class Tap
 			{
 				_session = TapSession.Connect(parts[1], parts[2], ConnectBound);
 				TapLog.Write($"Connected to {parts[1]} and greeted, on .NET {Environment.Version}.");
+				TapOverlay.Install();
 			}
 			catch (Exception exception)
 			{
@@ -56,12 +60,14 @@ public static class Tap
 
 	/// <summary>
 	/// Stops this copy of the tap, as the endpoint does before it unloads it to load another: ends the session,
-	/// closes the pipe and closes every window the tap put up. Safe to call at any time, as often as wanted.
+	/// closes the pipe, takes the overlay down and closes every window the tap put up. Safe to call at any time,
+	/// as often as wanted.
 	/// </summary>
 	public static void Stop()
 	{
 		lock (Gate) EndSession();
 
+		TapOverlay.Shutdown();
 		TapSurfaces.CloseAll();
 		TapLog.Write("Stopped.");
 		TapLog.UseFolder(string.Empty);
