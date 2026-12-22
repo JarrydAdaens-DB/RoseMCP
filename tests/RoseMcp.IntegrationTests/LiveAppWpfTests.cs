@@ -16,9 +16,8 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 {
 	/// <summary>
 	/// The route end to end on an app nothing prepared: attach, apply the hook, load the tap through its endpoint,
-	/// and hear it greet. A command it does not declare is refused naming the WPF tap, which only a tap that
-	/// connected and greeted can produce. A second session over the same app finds the endpoint listening, applies
-	/// nothing, and has the same tap start again.
+	/// hear it greet, and read the tree it serves. A second session over the same app finds the endpoint
+	/// listening, applies nothing, and has the same tap start again and serve the tree again.
 	/// </summary>
 	[Test]
 	[WpfProbe]
@@ -40,7 +39,8 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 				session.Describe().State.ShouldBe(LiveAppSessionState.Ready);
 
 				var tree = await session.ReadXamlTreeAsync(cancellationToken);
-				tree.Detail.ShouldNotBeNull().ShouldContain("The WPF tap serving this app does not serve 'tree'");
+				(tree.Detail is null).ShouldBeTrue($"expected a tree, got detail: {tree.Detail}");
+				tree.Nodes.ShouldContain(node => node.Name == "Caption");
 				session.Describe().XamlStack.ShouldBe(XamlStack.Wpf);
 
 				(await first.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
@@ -53,7 +53,8 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 
 			var again = await second.StartAsync(target, cancellationToken);
 			var reread = await again.ReadXamlTreeAsync(cancellationToken);
-			reread.Detail.ShouldNotBeNull().ShouldContain("The WPF tap serving this app does not serve 'tree'");
+			(reread.Detail is null).ShouldBeTrue($"expected a tree, got detail: {reread.Detail}");
+			reread.Nodes.ShouldContain(node => node.Name == "Caption");
 
 			secondLogs.Lines.ShouldContain(line => line.Contains("the startup hook is not applied again", StringComparison.Ordinal));
 			secondLogs.Lines.ShouldContain(line => line.Contains("provider connected on", StringComparison.Ordinal));

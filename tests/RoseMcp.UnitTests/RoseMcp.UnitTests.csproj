@@ -37,6 +37,14 @@
     <ProjectReference Include="..\RoseMcp.TestSupport\RoseMcp.TestSupport.csproj" />
   </ItemGroup>
 
+  <!-- The WPF tap's addressing, compiled in as source: the tap is net8.0-windows and loaded into somebody
+       else's app, so it cannot be referenced from here, and an address that counts differently from the
+       markup diff lands an edit on the element next door. TapTree names no framework, which is what lets
+       it be compiled here at all. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\RoseMcp.Xaml.Wpf.Tap\TapTree.cs" Link="WpfTap\TapTree.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="TUnit.Core" />
     <Using Include="Shouldly" />
