@@ -90,8 +90,19 @@ internal static class Win32
 	[return: MarshalAs(UnmanagedType.Bool)]
 	public static extern bool IsIconic(nint window);
 
+	/// <summary>
+	/// A window's style, extended style or other long, in a process of either width. 32-bit <c>user32.dll</c> has
+	/// no <c>GetWindowLongPtrW</c> -- on x86 it is a macro for <c>GetWindowLongW</c> -- so binding the one name
+	/// throws <see cref="EntryPointNotFoundException"/> in every x86 app, and the toolbar never comes up there.
+	/// </summary>
+	public static nint GetWindowLongPtr(nint window, int index) =>
+		IntPtr.Size == 8 ? GetWindowLongPtr64(window, index) : GetWindowLong32(window, index);
+
 	[DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-	public static extern nint GetWindowLongPtr(nint window, int index);
+	private static extern nint GetWindowLongPtr64(nint window, int index);
+
+	[DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+	private static extern int GetWindowLong32(nint window, int index);
 
 	/// <summary>The pointer's position on the screen, in device pixels, or null where Windows will not say.</summary>
 	public static System.Windows.Point? Cursor()

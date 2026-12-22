@@ -19,6 +19,7 @@ public sealed class WpfProbeApp
 {
 	private readonly Lock _gate = new();
 	private string? _executable;
+	private string? _x86Executable;
 
 	/// <summary>
 	/// The probe's executable, built if this run has not built it yet. Skips the calling test where the machine has
@@ -56,6 +57,43 @@ public sealed class WpfProbeApp
 			}
 
 			_executable = exe;
+			return exe;
+		}
+	}
+
+	/// <summary>
+	/// The probe built for x86, a separate runtime-identifier build beside the AnyCPU one, with the x86 live-app
+	/// host that serves it. Its own build because an AnyCPU app runs 64-bit on every machine this suite runs on,
+	/// so a 32-bit WPF app -- which the install's x86 host exists to serve -- is never exercised otherwise. Skips
+	/// the calling test where the machine has no x86 .NET 8 desktop runtime to run it on.
+	/// </summary>
+	public async Task<string> TakeX86Async(CancellationToken cancellationToken)
+	{
+		// The AnyCPU build first: it builds the tap's assemblies, which every host loads whatever its width.
+		await TakeAsync(cancellationToken);
+
+		lock (_gate)
+		{
+			if (_x86Executable is not null) return _x86Executable;
+
+			var x86Dotnet = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "dotnet", "dotnet.exe");
+			var hasDesktop8 = File.Exists(x86Dotnet)
+				&& RunProcess(x86Dotnet, "--list-runtimes").Output.Split('\n').Any(line => line.StartsWith("Microsoft.WindowsDesktop.App 8.", StringComparison.Ordinal));
+			if (!hasDesktop8) MachineLimit.Reached("There is no x86 Microsoft.WindowsDesktop.App 8.x runtime to run the x86 WPF probe app on.");
+
+			EnsureX86HostBuilt();
+
+			var project = Path.Combine(RepositoryRoot(), "tests", "apps", "wpf", "Rose.ProbeApp.Wpf.csproj");
+			var build = RunProcess("dotnet", $"build \"{project}\" -r win-x86 --self-contained false -c {Configuration()} -v:minimal -nologo");
+			if (build.ExitCode != 0)
+			{
+				throw new InvalidOperationException($"Building the x86 WPF probe app failed (exit {build.ExitCode}):{Environment.NewLine}{build.Output}");
+			}
+
+			var exe = Path.Combine(RepositoryRoot(), "tests", "apps", "wpf", "bin", Configuration(), "net8.0-windows", "win-x86", "Rose.ProbeApp.Wpf.exe");
+			if (!File.Exists(exe)) throw new FileNotFoundException("The x86 WPF probe build reported success but produced no exe.", exe);
+
+			_x86Executable = exe;
 			return exe;
 		}
 	}

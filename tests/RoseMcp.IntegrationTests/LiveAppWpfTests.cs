@@ -108,11 +108,16 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 
 			TapWindows.Titled(child.Id, TapWindows.WpfToolbarTitle).Count.ShouldBe(1, "the toolbar outlives the session that put it up");
 
+			var secondStarted = DateTime.Now;
 			await using var second = CreateManager(new RecordingLoggerFactory());
 			var again = await second.StartAsync(target, cancellationToken);
 
-			// The second start queues its install on the app's UI thread and returns; give that time to have run before counting.
-			await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+			// Served first, so the second session's tap is known to have started, and then the line its install
+			// writes on finding the toolbar up: a count taken without both is still one if that install never ran.
+			var reread = await again.ReadXamlTreeAsync(cancellationToken);
+			(reread.Detail is null).ShouldBeTrue($"expected the second session to be served a tree, got detail: {reread.Detail}");
+			var foundUp = await WaitForTapLogAsync(child.Id, "The overlay is already up", secondStarted, bound, cancellationToken);
+			foundUp.ShouldBeTrue("the second session's install runs and finds the toolbar already up");
 			TapWindows.Titled(child.Id, TapWindows.WpfToolbarTitle).Count.ShouldBe(1, "a later session finds the toolbar up and puts up no second one");
 
 			(await second.CloseAsync(again.SessionId, cancellationToken)).ShouldBeTrue();
@@ -154,8 +159,9 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 		try
 		{
 			// No XAML call has been made: the toolbar comes up on a launch for the person at the app, as on an attach.
+			// The host's line says only that the tap connected, so the toolbar is counted in the app itself.
 			var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
-			while (!logs.Lines.Any(line => line.Contains("the in-app toolbar is up", StringComparison.Ordinal)))
+			while (!logs.Lines.Any(line => line.Contains("its tap is connected", StringComparison.Ordinal)))
 			{
 				if (DateTime.UtcNow > deadline)
 				{
@@ -166,6 +172,8 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 			}
 
 			logs.Lines.ShouldContain(line => line.Contains("Applied the WPF tap's startup hook", StringComparison.Ordinal));
+			var toolbars = await TapWindows.WaitForAsync(pid, TapWindows.WpfToolbarTitle, TimeSpan.FromSeconds(15), cancellationToken);
+			toolbars.Count.ShouldBe(1, "the launched app shows exactly one toolbar before any XAML call");
 
 			var tree = await session.ReadXamlTreeAsync(cancellationToken);
 			(tree.Detail is null).ShouldBeTrue($"expected a tree, got detail: {tree.Detail}");
@@ -197,6 +205,90 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 		{
 			(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
 			EndIfRunning(pid);
+		}
+	}
+
+	/// <summary>
+	/// The overlay comes up in a 32-bit WPF app, served through the x86 live-app host: the toolbar is shown, once,
+	/// and the tree and an element's properties are read. Its own build of the probe, because the AnyCPU one runs
+	/// 64-bit everywhere, and a Win32 call bound by its 64-bit name alone fails only in a 32-bit process -- where
+	/// the toolbar is missing and the tree still reads, which hides the cause.
+	/// </summary>
+	[Test]
+	[WpfProbe]
+	public async Task Puts_the_toolbar_up_and_reads_the_tree_in_an_x86_wpf_app()
+	{
+		var cancellationToken = TestContext.Current!.Execution.CancellationToken;
+		var executable = await wpf.TakeX86Async(cancellationToken);
+
+		using var child = StartProcess(executable);
+		try
+		{
+			await WaitForWindowAsync(child, cancellationToken);
+
+			await using var manager = CreateManager(new RecordingLoggerFactory());
+			var session = await manager.StartAsync(AttachTo(child.Id), cancellationToken);
+			var summary = session.Describe();
+			summary.State.ShouldBe(LiveAppSessionState.Ready, $"expected Ready, got {summary.State}: {summary.Detail}");
+			summary.Architecture.ShouldBe(TargetArchitecture.X86);
+
+			var toolbars = await TapWindows.WaitForAsync(child.Id, TapWindows.WpfToolbarTitle, TimeSpan.FromSeconds(15), cancellationToken);
+			toolbars.Count.ShouldBe(1, "the tap puts exactly one toolbar up in a 32-bit app");
+
+			var tree = await session.ReadXamlTreeAsync(cancellationToken);
+			(tree.Detail is null).ShouldBeTrue($"expected a tree, got detail: {tree.Detail}");
+			var caption = tree.Nodes.Single(node => node.Name == "Caption");
+
+			var properties = await session.ReadXamlPropertiesAsync(caption.Handle, includeDefaults: false, cancellationToken);
+			(properties.Detail is null).ShouldBeTrue($"expected properties, got detail: {properties.Detail}");
+			properties.Properties.ShouldContain(property => property.Name == "Text" && property.Value == "Rose WPF Probe");
+
+			var armed = await session.EnterXamlSelectModeAsync(includeAllElements: false, justMyXaml: true, cancellationToken);
+			armed.Armed.ShouldBeTrue($"select mode arms over the overlay a 32-bit app has; got: {armed.Detail}");
+
+			(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
+		}
+		finally
+		{
+			if (!child.HasExited) child.Kill(entireProcessTree: true);
+		}
+	}
+
+	/// <summary>
+	/// Waits up to <paramref name="bound"/> for a WPF tap in process <paramref name="pid"/> to log a line containing
+	/// <paramref name="text"/> after <paramref name="since"/>, in any host's sandbox: each host stages a work folder
+	/// of its own, and every line the tap writes names its process.
+	/// </summary>
+	private static async Task<bool> WaitForTapLogAsync(int pid, string text, DateTime since, TimeSpan bound, CancellationToken cancellationToken)
+	{
+		var sandboxes = Path.Combine(Path.GetTempPath(), "RoseMcpXaml");
+		var process = $"[pid {pid} ";
+		var deadline = DateTime.UtcNow + bound;
+		while (true)
+		{
+			if (Directory.Exists(sandboxes))
+			{
+				foreach (var log in Directory.EnumerateFiles(sandboxes, "RoseMcp.Xaml.Wpf.Tap.log", SearchOption.AllDirectories))
+				{
+					if (File.GetLastWriteTime(log) < since) continue;
+
+					try
+					{
+						using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+						using var reader = new StreamReader(stream);
+						var lines = (await reader.ReadToEndAsync(cancellationToken)).Split('\n');
+						if (lines.Any(line => line.Contains(process, StringComparison.Ordinal) && line.Contains(text, StringComparison.Ordinal))) return true;
+					}
+					catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+					{
+						// A sandbox removed as it was read; the next look reads what is left.
+					}
+				}
+			}
+
+			if (DateTime.UtcNow > deadline) return false;
+
+			await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
 		}
 	}
 
