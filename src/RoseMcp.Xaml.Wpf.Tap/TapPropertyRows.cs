@@ -1,7 +1,10 @@
 using System.ComponentModel;
+using System.Reflection;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Markup;
+using System.Windows.Navigation;
 
 using RoseMcp.Tap.Protocol;
 
@@ -14,7 +17,7 @@ namespace RoseMcp.Xaml.Wpf.Tap;
 /// <para>
 /// The properties are everything set on the element -- its local values, attached properties included -- and
 /// every dependency property its type and the attached-property providers offer it. Without defaults, a
-/// property whose value is the framework's default is left out, because the default view is evidence of what
+/// property whose value is the framework's default is left out, and so is WPF's own bookkeeping, because the default view is evidence of what
 /// the markup, a style or the app set; with them, everything is there. At most <see cref="MaximumRows"/>, as the
 /// native taps cap theirs, and where that cuts, defaults go before anything that was set.
 /// </para>
@@ -57,6 +60,7 @@ internal static class TapPropertyRows
 			var source = DependencyPropertyHelper.GetValueSource(element, property);
 			var isDefault = source.BaseValueSource == BaseValueSource.Default && !source.IsAnimated;
 			if (isDefault && !includeDefaults) continue;
+			if (!includeDefaults && IsBookkeeping(property)) continue;
 
 			var name = NameOf(element, property);
 			candidates.Add((name, isDefault, Row(element, property, name, source)));
@@ -89,6 +93,30 @@ internal static class TapPropertyRows
 			var property = DependencyPropertyDescriptor.FromProperty(descriptor)?.DependencyProperty;
 			if (property is not null && seen.Add(property)) yield return property;
 		}
+	}
+
+	/// <summary>
+	/// Whether a property is WPF keeping its own books rather than anything markup, a style or the app set: a
+	/// read-only property, which WPF computes (<c>ActualWidth</c>, <c>IsVisible</c>, <c>IsKeyboardFocused</c>); one
+	/// markup cannot name, because its owner or its field is not public (<c>PresentationSource.RootSource</c>,
+	/// <c>KeyboardNavigation.ShowKeyboardCues</c>); and the XAML parser's own records on a root
+	/// (<c>NameScope.NameScope</c>, <c>BaseUriHelper.BaseUri</c>, <c>XmlAttributeProperties.XmlnsDictionary</c>).
+	/// All of them read as <c>Local</c> the moment WPF sets one, so
+	/// the default view would report a dozen local values on a window whose markup sets four, crowding out the ones
+	/// that answer the question. Reported when the caller asks for everything, as the native taps report the
+	/// composition properties they leave out for the same reason.
+	/// </summary>
+	private static bool IsBookkeeping(DependencyProperty property)
+	{
+		if (property.ReadOnly) return true;
+
+		var owner = property.OwnerType;
+		var isParserRecord = owner == typeof(NameScope) || owner == typeof(XmlAttributeProperties) || owner == typeof(BaseUriHelper);
+		if (isParserRecord) return true;
+
+		var field = owner.GetField(property.Name + "Property", BindingFlags.Public | BindingFlags.Static);
+		var markupCanNameIt = owner.IsVisible && field is not null;
+		return !markupCanNameIt;
 	}
 
 	private static string Row(DependencyObject element, DependencyProperty property, string name, ValueSource source)
