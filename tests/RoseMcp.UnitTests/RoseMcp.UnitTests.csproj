@@ -45,6 +45,13 @@
     <Compile Include="..\..\src\RoseMcp.Xaml.Wpf.Tap\TapTree.cs" Link="WpfTap\TapTree.cs" />
   </ItemGroup>
 
+  <!-- The WPF tap's rulers geometry, compiled in for the same reason: what a measurement means, where its
+       numbers go and the words Ask sends name no framework, and they are the half worth holding to the
+       in-box tap's arithmetic. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\RoseMcp.Xaml.Wpf.Tap\Overlay\RulerGeometry.cs" Link="WpfTap\RulerGeometry.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="TUnit.Core" />
     <Using Include="Shouldly" />
