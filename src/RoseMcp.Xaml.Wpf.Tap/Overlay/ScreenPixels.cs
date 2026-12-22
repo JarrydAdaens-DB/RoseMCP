@@ -26,7 +26,6 @@ internal sealed class ScreenPixels : IDisposable
 	private const uint WdaNone = 0x00;
 	private const uint WdaExcludeFromCapture = 0x11;
 	private const int SrcCopy = 0x00CC0020;
-	private const int CaptureBlt = 0x40000000;
 
 	private readonly List<nint> _excluded = [];
 	private nint _memoryDc;
@@ -98,8 +97,12 @@ internal sealed class ScreenPixels : IDisposable
 
 		try
 		{
-			// CAPTUREBLT, or layered windows are left out: the app's own transparent popups are layered.
-			if (!BitBlt(_memoryDc, 0, 0, size, size, screen, x, y, SrcCopy | CaptureBlt)) return false;
+			// SRCCOPY alone. The screen DC reads the desktop DWM composed, layered windows included -- the app's own
+			// transparent popups are layered, by SetLayeredWindowAttributes or per pixel -- so CAPTUREBLT adds nothing
+			// here, and it is the flag reported to hide and re-show the cursor on every copy, which at the lens's rate is a
+			// flicker under the very pointer the lens follows. This path exists only on a Windows with capture
+			// exclusion, where composition is always on.
+			if (!BitBlt(_memoryDc, 0, 0, size, size, screen, x, y, SrcCopy)) return false;
 		}
 		finally
 		{
