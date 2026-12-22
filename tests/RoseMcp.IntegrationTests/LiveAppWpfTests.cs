@@ -123,6 +123,107 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 		}
 	}
 
+	/// <summary>
+	/// The launch route: an app Rose starts under its debugger gets the tap the way an attached one does -- the
+	/// startup hook applied once WPF and a window are up, and the toolbar there before any XAML call -- and,
+	/// because Rose starts it with XAML source info on, every answer names the markup file and line: an element's
+	/// declaration, and the style a styled value came from. The positions are read out of the probe's markup
+	/// rather than written here, so an edit above an element moves the expectation with it.
+	/// </summary>
+	[Test]
+	[WpfProbe]
+	public async Task Launches_the_wpf_probe_with_its_toolbar_up_and_names_where_its_markup_declared_each_value()
+	{
+		var cancellationToken = TestContext.Current!.Execution.CancellationToken;
+		var executable = await wpf.TakeAsync(cancellationToken);
+
+		var logs = new RecordingLoggerFactory();
+		await using var manager = CreateManager(logs);
+		var target = new LiveAppTarget
+		{
+			Kind = LiveAppTargetKind.LaunchExecutable,
+			ExecutablePath = executable,
+			Description = "wpf probe, launched",
+		};
+
+		var session = await manager.StartAsync(target, cancellationToken);
+		var summary = session.Describe();
+		summary.State.ShouldBe(LiveAppSessionState.Ready, $"expected Ready, got {summary.State}: {summary.Detail}");
+		var pid = summary.TargetProcessId.ShouldNotBeNull();
+
+		try
+		{
+			// No XAML call has been made: the toolbar comes up on a launch for the person at the app, as on an attach.
+			var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+			while (!logs.Lines.Any(line => line.Contains("the in-app toolbar is up", StringComparison.Ordinal)))
+			{
+				if (DateTime.UtcNow > deadline)
+				{
+					throw new ShouldAssertException($"The tap never came up on its own after the launch. Log:{Environment.NewLine}{string.Join(Environment.NewLine, logs.Lines)}");
+				}
+
+				await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
+			}
+
+			logs.Lines.ShouldContain(line => line.Contains("Applied the WPF tap's startup hook", StringComparison.Ordinal));
+
+			var tree = await session.ReadXamlTreeAsync(cancellationToken);
+			(tree.Detail is null).ShouldBeTrue($"expected a tree, got detail: {tree.Detail}");
+			session.Describe().XamlStack.ShouldBe(XamlStack.Wpf);
+			var caption = tree.Nodes.Single(node => node.Name == "Caption");
+			var styled = tree.Nodes.Single(node => node.Name == "Styled");
+
+			var captionProperties = await session.ReadXamlPropertiesAsync(caption.Handle, includeDefaults: false, cancellationToken);
+			(captionProperties.Detail is null).ShouldBeTrue($"expected properties, got detail: {captionProperties.Detail}");
+			captionProperties.SourceFile.ShouldNotBeNull("a launched app loads its markup with source info on, so the element's declaration is known")
+				.ShouldEndWith("mainwindow.xaml", Case.Insensitive);
+			captionProperties.SourceLine.ShouldBe(MarkupLineOf("x:Name=\"Caption\""));
+
+			// A value the element set itself still claims no position of its own: the element row carries it.
+			foreach (var property in captionProperties.Properties.Where(property => property.Provenance == "Local"))
+			{
+				property.SourceFile.ShouldBeNull();
+			}
+
+			var styledProperties = await session.ReadXamlPropertiesAsync(styled.Handle, includeDefaults: false, cancellationToken);
+			(styledProperties.Detail is null).ShouldBeTrue($"expected properties, got detail: {styledProperties.Detail}");
+			var fontStyle = styledProperties.Properties.Single(property => property.Name == "FontStyle");
+			fontStyle.Provenance.ShouldBe("Style");
+			fontStyle.Value.ShouldBe("Italic");
+			fontStyle.SourceFile.ShouldNotBeNull("a style's value names the style it came from").ShouldEndWith("mainwindow.xaml", Case.Insensitive);
+			fontStyle.SourceLine.ShouldBe(MarkupLineOf("x:Key=\"ProbeStyle\""));
+		}
+		finally
+		{
+			(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
+			EndIfRunning(pid);
+		}
+	}
+
+	private static int MarkupLineOf(string declaration)
+	{
+		var markup = File.ReadAllLines(Path.Combine(TestToolchain.RepositoryRoot(), "tests", "apps", "wpf", "MainWindow.xaml"));
+		for (var line = 0; line < markup.Length; line++)
+		{
+			if (markup[line].Contains(declaration, StringComparison.Ordinal)) return line + 1;
+		}
+
+		throw new InvalidOperationException($"The WPF probe's markup holds no {declaration}.");
+	}
+
+	private static void EndIfRunning(int pid)
+	{
+		try
+		{
+			using var process = Process.GetProcessById(pid);
+			if (!process.HasExited) process.Kill(entireProcessTree: true);
+		}
+		catch (ArgumentException)
+		{
+			// Already gone, which is what closing a launched session does.
+		}
+	}
+
 	private static async Task WaitForWindowAsync(Process child, CancellationToken cancellationToken)
 	{
 		var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);

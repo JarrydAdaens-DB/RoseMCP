@@ -177,7 +177,12 @@ Read before changing `src/RoseMcp.Xaml.Tap/tap_object.h`, the pipe's wire format
   session, as the native tap's DLL does: the hook, in the app's default load context, and the endpoint
   it started, still listening for the next session. The tap itself is in the endpoint's collectible
   context, and `Stop()` closes its windows, so a rebuilt tap can replace it without the app restarting;
-  a tap that left its windows up would leave two toolbars in the app after that. See
+  a tap that left its windows up would leave two toolbars in the app after that. On a launch the host
+  waits for `PresentationFramework.dll` and a top-level window before it applies the hook, because a
+  tap started before the app's `Application` exists has no dispatcher to put its toolbar on. A
+  launch's file and line come from `ENABLE_XAML_DIAGNOSTICS_SOURCE_INFO` in the child's environment.
+  WPF reads it once, before the first markup loads, so setting it any later, from the hook or the tap,
+  records nothing. See
   [the decision](../decisions/a-wpf-tap-is-loaded-through-a-startup-hook-the-runtime-applies.md).
 - **The app never speaks first, including when a person presses Ask.** The press goes into a latch
   (`RoseTapAsk`, `g_ask`) and the host collects it with `ask <seen>` once a second. It is the one piece of

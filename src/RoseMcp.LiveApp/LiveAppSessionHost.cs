@@ -29,6 +29,12 @@ public sealed class LiveAppSessionHost(LiveAppOptions options, ILogger<LiveAppSe
 	private static readonly TimeSpan UwpRuntimeReadyTimeout = TimeSpan.FromSeconds(30);
 	private static readonly TimeSpan UwpStartupTimeout = TimeSpan.FromSeconds(30);
 
+	/// <summary>How long a launched target has to show a WPF window before its toolbar is left to the first XAML call.</summary>
+	private static readonly TimeSpan LaunchedUiWait = TimeSpan.FromSeconds(60);
+
+	/// <summary>How often a launched target is looked at while that wait runs: a module list and a window handle.</summary>
+	private static readonly TimeSpan LaunchedUiPoll = TimeSpan.FromMilliseconds(250);
+
 	private readonly Lock _gate = new();
 	private readonly DebugEventBuffer _events = new();
 	private LiveAppSessionState _state = LiveAppSessionState.Starting;
@@ -744,6 +750,8 @@ public sealed class LiveAppSessionHost(LiveAppOptions options, ILogger<LiveAppSe
 			try
 			{
 				var unready = xaml.AttachTooling(pid);
+				if (unready is not null && AwaitWpfWindowOfLaunch(pid, xaml)) unready = xaml.AttachTooling(pid);
+
 				if (unready is null)
 				{
 					logger.LogInformation("XAML tooling attached to pid {Pid}; the in-app toolbar is up.", pid);
@@ -759,6 +767,57 @@ public sealed class LiveAppSessionHost(LiveAppOptions options, ILogger<LiveAppSe
 				logger.LogDebug(exception, "Attaching XAML tooling to pid {Pid} failed.", pid);
 			}
 		});
+	}
+
+	/// <summary>
+	/// For a target this session launched, waits until it shows itself to be a WPF app with a window up, and says
+	/// whether it did; false at once for an attach, or once anything else is known about the target.
+	/// </summary>
+	/// <remarks>
+	/// The first attempt runs the moment a launched session goes Ready, before the app has loaded a XAML framework,
+	/// so it answers "no XAML here yet" and an attach's toolbar would never come up on a launch. WPF's tap is loaded
+	/// by a startup hook the runtime applies at any point in the app's life, so it is applied again once there is
+	/// something to serve: <c>PresentationFramework.dll</c> loaded, and a top-level window, which means the app's
+	/// <c>Application</c> and its dispatcher exist for the toolbar to be put up on. A native tap injected into a
+	/// framework that has not built its first tree is a twenty-second wait for an endpoint, so UWP and WinUI keep
+	/// their one attempt and come up on the first XAML call.
+	/// </remarks>
+	private bool AwaitWpfWindowOfLaunch(int pid, XamlDiagnosticsSession xaml)
+	{
+		if (options.Target.Kind != LiveAppTargetKind.LaunchExecutable) return false;
+		if (xaml.Stack is { Stack: not XamlStack.Unknown }) return false;
+
+		var deadline = DateTime.UtcNow + LaunchedUiWait;
+		while (DateTime.UtcNow < deadline)
+		{
+			lock (_gate)
+			{
+				if (_state != LiveAppSessionState.Ready) return false;
+			}
+
+			var stack = XamlStackProbe.Detect(pid).Stack;
+			var isWpf = stack == XamlStack.Wpf;
+			if (stack != XamlStack.Unknown && !isWpf) return false;
+			if (isWpf && HasTopLevelWindow(pid)) return true;
+
+			Thread.Sleep(LaunchedUiPoll);
+		}
+
+		logger.LogDebug("Launched pid {Pid} showed no WPF window within {Seconds}s, so no toolbar was put up for it.", pid, LaunchedUiWait.TotalSeconds);
+		return false;
+	}
+
+	private static bool HasTopLevelWindow(int pid)
+	{
+		try
+		{
+			using var process = Process.GetProcessById(pid);
+			return !process.HasExited && process.MainWindowHandle != IntPtr.Zero;
+		}
+		catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+		{
+			return false;
+		}
 	}
 
 	private void EstablishAttach(int? processId)

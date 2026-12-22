@@ -78,7 +78,12 @@ internal sealed class RuntimeAttachment(DebugEventBuffer buffer, ILogger logger)
 		var shim = LoadDbgShim();
 		var commandLine = string.IsNullOrWhiteSpace(arguments) ? $"\"{executablePath}\"" : $"\"{executablePath}\" {arguments}";
 		var workingDirectory = Path.GetDirectoryName(executablePath);
-		var launched = shim.CreateProcessForLaunch(commandLine, bSuspendProcess: true, IntPtr.Zero, workingDirectory);
+		CreateProcessForLaunchResult launched;
+		using (LaunchEnvironment.Apply())
+		{
+			launched = shim.CreateProcessForLaunch(commandLine, bSuspendProcess: true, IntPtr.Zero, workingDirectory);
+		}
+
 		try
 		{
 			AttachAtSuspendedStartup(shim, launched.ProcessId, () => shim.ResumeProcess(launched.ResumeHandle), StartupTimeout, onEvent);

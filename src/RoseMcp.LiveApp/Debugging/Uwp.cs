@@ -103,7 +103,7 @@ internal static class Uwp
 	/// the limitation was simply this argument going unused.
 	/// </para>
 	/// </summary>
-	private const string ActivationEnvironment = "ENABLE_XAML_DIAGNOSTICS_SOURCE_INFO=1\0\0";
+	private const string ActivationEnvironment = $"{LaunchEnvironment.XamlSourceInfoVariable}=1\0\0";
 
 	/// <summary>Debug mode on a package: no suspension, no activation timeout, no termination.</summary>
 	public static void EnableDebugging(string packageFullName)

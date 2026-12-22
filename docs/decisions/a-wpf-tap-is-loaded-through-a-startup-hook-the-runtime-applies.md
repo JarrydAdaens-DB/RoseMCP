@@ -74,6 +74,14 @@ to a running process, and .NET Framework has neither the hook nor the CoreCLR de
 by name, read off the target's modules and its `coreclr.dll` version, rather than left to fail as a
 timeout that says nothing.
 
+**Why a launch takes the same route.** An app RoseMCP launches gets the hook the same way, once its
+module list shows WPF and it has a window up, so there is one route to keep working, not two. The
+launch adds only `ENABLE_XAML_DIAGNOSTICS_SOURCE_INFO=1` to the child's environment. WPF reads that
+variable once, before the first markup loads, and records each object's markup file and line only when
+it is set. It does not ask for a debugger. So a launched app reports file and line, and an app attached
+to after it loaded its markup does not, and says it does not. The variable is set on the host process
+and inherited, because dbgshim passes an environment block to `CreateProcessW` as ANSI.
+
 **Alternatives, and why each lost.**
 
 - *A native injector, as Snoop does.* It loads a native DLL into the target that then starts the

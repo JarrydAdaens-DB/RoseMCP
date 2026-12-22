@@ -11,6 +11,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Rose.ProbeApp.Wpf</RootNamespace>
     <AssemblyName>Rose.ProbeApp.Wpf</AssemblyName>
+    <!-- Line records in the compiled markup, which WPF's XAML source info reads. On by default only in
+         Debug; set here so a launched probe names its markup's lines in whichever configuration it is built. -->
+    <XamlDebuggingInformation>true</XamlDebuggingInformation>
   </PropertyGroup>
 
 </Project>

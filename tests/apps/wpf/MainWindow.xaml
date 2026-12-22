@@ -17,6 +17,9 @@
     <Grid x:Name="RootGrid" Background="#FF101418">
         <Grid.Resources>
             <SolidColorBrush x:Key="ProbeAccent" Color="#FF445566" />
+            <Style x:Key="ProbeStyle" TargetType="TextBlock">
+                <Setter Property="FontStyle" Value="Italic" />
+            </Style>
         </Grid.Resources>
         <StackPanel x:Name="Panel" HorizontalAlignment="Center" VerticalAlignment="Center">
             <Border x:Name="Pane" Background="#FF202830" Padding="24" CornerRadius="8" Margin="0,0,0,12">
@@ -75,6 +78,9 @@
                     <TextBlock x:Name="PopupCaption" Text="popup" Foreground="#FFE8EEF4" FontSize="12" />
                 </Border>
             </Popup>
+            <!-- A value a keyed style in this file sets, so a launched app's answer can name the style's line. -->
+            <TextBlock x:Name="Styled" Style="{StaticResource ProbeStyle}" Text="styled" Foreground="#FF8FA6BF" FontSize="12" HorizontalAlignment="Center" />
+
         </StackPanel>
     </Grid>
 </Window>

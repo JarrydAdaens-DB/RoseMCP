@@ -5,9 +5,9 @@ namespace RoseMcp.Xaml.Wpf.Tap;
 /// <summary>
 /// Where an object was declared in markup, as WPF's own XAML diagnostics recorded it.
 /// <para>
-/// WPF records a position only for markup loaded while its source-info switch was on, which takes XAML
-/// diagnostics being enabled -- a debugger attached from the start, as when Rose launches the app -- and
-/// <c>ENABLE_XAML_DIAGNOSTICS_SOURCE_INFO</c> set. Markup an app loaded before Rose attached carries none, so
+/// WPF records a position only when <c>ENABLE_XAML_DIAGNOSTICS_SOURCE_INFO</c> was set as the process started,
+/// which Rose does for an app it launches, and only for markup compiled with line records, which a Debug build
+/// has. It reads the variable once and asks for no debugger. An app Rose attached to was not started with it, so
 /// on an attach every answer here is the empty one, and a caller reports the field as not known rather than
 /// inventing a position.
 /// </para>
