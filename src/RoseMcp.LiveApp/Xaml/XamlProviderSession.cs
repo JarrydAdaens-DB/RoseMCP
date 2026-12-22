@@ -288,6 +288,12 @@ internal sealed class XamlProviderSession(ILogger logger) : IDisposable
 		{
 			(stagedHook, stagedTap) = WpfTapRoute.Stage(hook!, tap!);
 
+			var (removed, inUse) = WpfTapRoute.SweepStaged(Path.GetDirectoryName(stagedHook)!);
+			if (removed + inUse > 0)
+			{
+				logger.LogInformation("Swept the WPF tap's staged folders: {Removed} removed, {InUse} kept because an app has their hook loaded.", removed, inUse);
+			}
+
 			bool fresh;
 			(workDir, fresh) = _sandbox.StageWorkFolder();
 			if (fresh || _pipe is null)

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO.Pipes;
-using System.Security.Cryptography;
 
 using RoseMcp.Contracts;
 using RoseMcp.Settings;
@@ -40,6 +39,9 @@ internal static class WpfTapRoute
 
 	/// <summary>The tap's project, which is also its file's name.</summary>
 	public const string TapProject = "RoseMcp.Xaml.Wpf.Tap";
+
+	// Set by the first sweep in this host, so a host serving many sessions sweeps once rather than on every load.
+	private static int _swept;
 
 	/// <summary>
 	/// Why the WPF tap cannot be loaded into process <paramref name="pid"/> on its runtime, or null when it can.
@@ -88,7 +90,7 @@ internal static class WpfTapRoute
 	{
 		var hookBytes = File.ReadAllBytes(hook);
 		var tapBytes = File.ReadAllBytes(tap);
-		var version = Convert.ToHexString(SHA256.HashData([.. hookBytes, .. tapBytes]))[..16].ToLowerInvariant();
+		var version = ManagedTapStaging.Version(hookBytes, tapBytes);
 
 		var folder = Path.Combine(StagingRoot(), version);
 		var stagedHook = Path.Combine(folder, Path.GetFileName(hook));
@@ -102,6 +104,54 @@ internal static class WpfTapRoute
 		}
 
 		return (stagedHook, stagedTap);
+	}
+
+	/// <summary>
+	/// Removes the staged folders of other builds whose hook no app has loaded, once per host process, and says how
+	/// many went and how many were kept because something still holds their hook. <paramref name="current"/>, the
+	/// folder this host has just staged to, always stays. Which folders are tried is
+	/// <see cref="ManagedTapStaging.SweepCandidates"/>'s rule; what is here is touching the disk.
+	/// <para>
+	/// The hook goes first, because the operating system refuses to delete it while any process has it loaded:
+	/// refused, the folder is in use and is kept whole. Never throws: a folder that cannot be removed costs only
+	/// itself, and a sweep is never a reason to refuse a tap.
+	/// </para>
+	/// </summary>
+	public static (int Removed, int InUse) SweepStaged(string current)
+	{
+		if (Interlocked.Exchange(ref _swept, 1) == 1) return (0, 0);
+
+		var removed = 0;
+		var inUse = 0;
+		try
+		{
+			var root = StagingRoot();
+			if (!Directory.Exists(root)) return (0, 0);
+
+			var candidates = ManagedTapStaging.SweepCandidates(
+				Directory.EnumerateDirectories(root), current, Directory.GetLastWriteTimeUtc, DateTime.UtcNow);
+
+			foreach (var folder in candidates)
+			{
+				try
+				{
+					var stagedHook = Path.Combine(folder, HookProject + ".dll");
+					if (File.Exists(stagedHook)) File.Delete(stagedHook);
+
+					Directory.Delete(folder, recursive: true);
+					removed++;
+				}
+				catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+				{
+					inUse++;
+				}
+			}
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+		}
+
+		return (removed, inUse);
 	}
 
 	/// <summary>
