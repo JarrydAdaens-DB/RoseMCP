@@ -754,7 +754,8 @@ public sealed class LiveAppSessionHost(LiveAppOptions options, ILogger<LiveAppSe
 
 				if (unready is null)
 				{
-					logger.LogInformation("XAML tooling attached to pid {Pid}; the in-app toolbar is up.", pid);
+					// Connected is all this side knows: the tap puts its toolbar up on the app's UI thread afterwards, when the app has a window to put it over.
+					logger.LogInformation("XAML tooling attached to pid {Pid}; its tap is connected.", pid);
 					return;
 				}
 

@@ -23,15 +23,21 @@ namespace RoseMcp.Xaml.Wpf.Tap.Overlay;
 /// </summary>
 internal sealed class TapOverlay
 {
-	/// <summary>How often, and how many times, an install that found no window to cover looks again: an app still starting has none yet.</summary>
+	/// <summary>
+	/// How often, and how many times, an install that found no UI thread or no window to cover looks again: an app
+	/// still starting has neither yet, and one behind a splash screen or a sign-in can take minutes to show the
+	/// window the toolbar belongs over. Bounded, so a process that never shows one is not polled for its life.
+	/// </summary>
 	private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(1);
-	private const int RetryLimit = 30;
+	private const int RetryLimit = 300;
 
 	private static readonly object Gate = new();
 	private static TapOverlay? _current;
 	private static bool _stopped;
 	private static DispatcherTimer? _retry;
 	private static int _attempts;
+	private static Timer? _awaitDispatcher;
+	private static int _dispatcherAttempts;
 
 	private readonly HwndSourceHook _follow;
 	private readonly Action _chrome;
@@ -138,14 +144,70 @@ internal sealed class TapOverlay
 		var dispatcher = UiThread.Main ?? AnyAppDispatcher();
 		if (dispatcher is null)
 		{
-			TapLog.Write("The overlay was not put up: this process has no WPF UI thread to put it on.");
+			AwaitDispatcher();
 			return;
 		}
 
+		PostInstall(dispatcher);
+	}
+
+	private static void PostInstall(Dispatcher dispatcher)
+	{
 		if (!UiThread.Post(dispatcher, () => Guard.Run("install", () => InstallHere(dispatcher))))
 		{
 			TapLog.Write("The overlay was not put up: the app's UI thread has shut down.");
 		}
+	}
+
+	/// <summary>
+	/// Looks for a UI thread to put the overlay up on, once a second off the UI thread, because a process with no
+	/// <see cref="Application"/> and no WPF window yet has no dispatcher a timer of WPF's could run on. Stops when
+	/// one appears, when <see cref="RetryLimit"/> runs out, or when the tap is stopped.
+	/// </summary>
+	private static void AwaitDispatcher()
+	{
+		lock (Gate)
+		{
+			if (_stopped || _awaitDispatcher is not null) return;
+
+			_dispatcherAttempts = 0;
+			_awaitDispatcher = new Timer(_ => Guard.Run("waiting for a UI thread", LookForDispatcher), null, RetryInterval, RetryInterval);
+		}
+
+		TapLog.Write("No WPF UI thread to put the overlay on yet; looking again every second.");
+	}
+
+	private static void LookForDispatcher()
+	{
+		lock (Gate)
+		{
+			if (_stopped || _awaitDispatcher is null) return;
+		}
+
+		var dispatcher = UiThread.Main ?? AnyAppDispatcher();
+		var attempts = Interlocked.Increment(ref _dispatcherAttempts);
+		if (dispatcher is null && attempts <= RetryLimit) return;
+
+		StopAwaitingDispatcher();
+		if (dispatcher is null)
+		{
+			TapLog.Write($"The overlay was not put up: the process started no WPF UI thread within {RetryLimit} s.");
+			return;
+		}
+
+		PostInstall(dispatcher);
+	}
+
+	private static void StopAwaitingDispatcher()
+	{
+		Timer? timer;
+		lock (Gate)
+		{
+			timer = _awaitDispatcher;
+			_awaitDispatcher = null;
+		}
+
+		timer?.Dispose();
 	}
 
 	/// <summary>
@@ -164,6 +226,7 @@ internal sealed class TapOverlay
 			_retry = null;
 		}
 
+		StopAwaitingDispatcher();
 		if (retry is not null) UiThread.Post(retry.Dispatcher, retry.Stop);
 		if (overlay is not null) UiThread.Post(overlay.Dispatcher, () => Guard.Run("overlay teardown", overlay.Close));
 	}
@@ -285,7 +348,12 @@ internal sealed class TapOverlay
 		lock (Gate)
 		{
 			if (_stopped) return;
-			if (_current is { _closed: false }) return;
+			if (_current is { _closed: false } up)
+			{
+				// Said, because it is the one sign a later session's install ran at all when there is nothing to show for it.
+				TapLog.Write($"The overlay is already up over window 0x{up.TargetHandle:X}; nothing more is put up.");
+				return;
+			}
 		}
 
 		var target = ChooseTarget(dispatcher);
@@ -297,8 +365,23 @@ internal sealed class TapOverlay
 
 		StopRetrying();
 
+		// Stopped is checked again where the overlay is published, because Stop runs on the endpoint's thread and
+		// can land while the windows are being built: Shutdown then saw nothing to close and CloseAll listed the
+		// surfaces before they existed, so an overlay published now would outlive the copy of the tap that made it.
 		var overlay = new TapOverlay(target);
-		lock (Gate) _current = overlay;
+		bool stopped;
+		lock (Gate)
+		{
+			stopped = _stopped;
+			if (!stopped) _current = overlay;
+		}
+
+		if (stopped)
+		{
+			overlay.Close();
+			return;
+		}
+
 		overlay.Open();
 	}
 
@@ -306,7 +389,7 @@ internal sealed class TapOverlay
 	{
 		lock (Gate)
 		{
-			if (_retry is not null) return;
+			if (_stopped || _retry is not null) return;
 
 			_attempts = 0;
 			_retry = new DispatcherTimer(RetryInterval, DispatcherPriority.Background, (_, _) => Guard.Run("install retry", () =>
