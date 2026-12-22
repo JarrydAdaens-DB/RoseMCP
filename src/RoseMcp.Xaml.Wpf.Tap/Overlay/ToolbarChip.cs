@@ -94,16 +94,23 @@ internal sealed class ToolbarChip
 	/// <summary>Raised on the UI thread when the chip is clicked, by the pointer or by UI Automation.</summary>
 	public event Action? Clicked;
 
-	/// <summary>The tooltip's text, which is also the chip's automation name unless <see cref="AutomationName"/> says otherwise.</summary>
+	/// <summary>
+	/// The tooltip's text, which is also the chip's automation name unless <see cref="AutomationName"/> says
+	/// otherwise. Shown in a TextBlock of the tip's own rather than as bare string content, because WPF draws a
+	/// string with a TextBlock it makes itself, which the app's implicit TextBlock style reaches.
+	/// </summary>
 	public string Tip
 	{
-		get => (string)_tip.Content;
+		get;
 		set
 		{
-			_tip.Content = value;
+			if (field == value && _tip.Content is not null) return;
+
+			field = value;
+			_tip.Content = OverlayWidgets.Plain(new TextBlock { Text = value });
 			AutomationProperties.SetName(Button, AutomationName ?? value);
 		}
-	}
+	} = string.Empty;
 
 	/// <summary>A name for screen readers other than the tooltip, as the Delay chip has; null uses the tooltip.</summary>
 	public string? AutomationName
