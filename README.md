@@ -137,7 +137,7 @@ evaluation.
 
 **Live XAML**, Windows only. The running app's visual tree, every element's properties and
 what set each one, click-to-select from inside the app itself, and edits applied to the live element
-objects. UWP and WinUI 3 through the taps RoseMCP ships; any other UI framework by shipping a tap of
+objects. UWP, WinUI 3 and WPF (.NET 8 or later) through the taps RoseMCP ships; any other UI framework by shipping a tap of
 its own, dropped into the `taps` folder of the install
 ([the contract](https://github.com/AtomicBlom/RoseMcp.Tap)).
 
@@ -247,7 +247,7 @@ and what a RoseMCP window shows.
 A debug session can be driven three ways at once, and all three see the same session:
 
 - **Agents**, through the `rose_debug_*` and `rose_xaml_*` tools.
-- **The Rose panel**, a toolbar RoseMCP puts inside a running UWP or WinUI 3 app. Pick an element for
+- **The Rose panel**, a toolbar RoseMCP puts inside a running UWP, WinUI 3 or WPF app. Pick an element for
   the agent to work on, show its margins and padding and measure gaps, or magnify the app or its
   pixels.
   [Details and screenshots](https://github.com/AtomicBlom/RoseMCP/wiki/The-Rose-panel).

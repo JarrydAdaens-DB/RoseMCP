@@ -475,8 +475,8 @@ public sealed class LiveAppDebugTools(
 			+ "a stable handle, its parent handle and child index to rebuild the tree from, its type, "
 			+ "its x:Name where it has one, and an address that names it even where it has not. It "
 			+ "loads a diagnostics tap into the target and enumerates on the app's UI thread. "
-			+ "The target must be a UWP or WinUI app, or one a dropped-in tap serves; one with no UI "
-			+ "a tap serves comes back with a detail and no nodes rather than failing.")]
+			+ "The target must be a UWP, WinUI or WPF app, or one a dropped-in tap serves; one with no UI "
+			+ "a tap serves returns a detail and no nodes rather than failing.")]
 	public async Task<LiveXamlTree> XamlTreeAsync(
 		[Description(ToolDescriptions.SessionArgument)] string sessionId,
 		[Description(ToolDescriptions.XamlRootArgument)] string? root = null,

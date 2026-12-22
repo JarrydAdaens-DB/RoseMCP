@@ -119,9 +119,9 @@ internal sealed class TargetXaml(ILogger logger) : IDisposable
 		// threshold picked here would be a guess presented as a diagnosis.
 		return detail
 			+ $" The target's last debug event ({newest.Kind}) was {age.TotalSeconds:0.0}s ago. If that is not "
-			+ "recent the target has stopped executing rather than stopped answering: either the injection "
-			+ "call never returned, which leaves the UI thread that serves it stuck, or the app is a "
-			+ "backgrounded UWP one that PLM has frozen because its package no longer has debug mode.";
+			+ "recent the target has stopped executing rather than stopped answering: either the call that "
+			+ "brought the tap in never returned, which leaves the UI thread that serves it stuck, or the app "
+			+ "is a backgrounded UWP one that PLM has frozen because its package no longer has debug mode.";
 	}
 
 	/// <summary>

@@ -122,15 +122,15 @@ public sealed class SessionRowTests
 		new SessionRow(Session(state)).StateLabel.ShouldBe(expected);
 
 	/// <summary>
-	/// The two frameworks with a diagnostics tap get a surface; the others are told why they do not.
-	/// WPF is the interesting case: it has a live visual tree, and its diagnostics are managed rather
-	/// than a COM tap, so a reader who can see a WPF window on screen needs the reason rather than a
-	/// blank.
+	/// The three frameworks RoseMCP ships a tap for, and any a dropped-in tap serves, get a surface; a
+	/// target whose framework could not be decided is told why it does not. WPF's tap is managed and
+	/// loaded through a startup hook rather than injected, which is no reason to offer its tree any less.
 	/// </summary>
 	[Test]
 	[Arguments(XamlStack.Uwp, true)]
 	[Arguments(XamlStack.WinUi, true)]
-	[Arguments(XamlStack.Wpf, false)]
+	[Arguments(XamlStack.Wpf, true)]
+	[Arguments(XamlStack.Tap, true)]
 	[Arguments(XamlStack.Unknown, false)]
 	public void Offers_a_visual_tree_only_where_there_is_a_tap(XamlStack stack, bool expected) =>
 		new SessionRow(Session(stack: stack)).HasXaml.ShouldBe(expected);
@@ -152,17 +152,34 @@ public sealed class SessionRowTests
 	}
 
 	/// <summary>
+	/// WPF's tap is loaded through an endpoint in the app, never injected, so its row says loaded: a reader
+	/// told a WPF app was "not injected yet" would go looking for an injection that never happens.
+	/// </summary>
+	[Test]
+	public void Says_a_wpf_tap_is_loaded_rather_than_injected()
+	{
+		var cold = new SessionRow(Session(stack: XamlStack.Wpf));
+		cold.XamlFact.ShouldContain("WPF", Case.Sensitive);
+		cold.XamlFact.ShouldContain("not loaded yet", Case.Sensitive);
+		cold.XamlFact.ShouldNotContain("inject");
+
+		var lost = new SessionRow(Session(stack: XamlStack.Wpf, provider: LiveXamlProvider.Lost));
+		lost.XamlFact.ShouldContain("loads it again", Case.Sensitive);
+		lost.XamlFact.ShouldNotContain("inject");
+	}
+
+	/// <summary>
 	/// A target with no tap carries the reason its stack was decided, because the alternative is a
 	/// reader concluding the tool is broken.
 	/// </summary>
 	[Test]
 	public void Says_why_a_target_has_no_visual_tree()
 	{
-		var row = new SessionRow(Session(stack: XamlStack.Wpf, reason: "it has loaded PresentationFramework.dll"));
+		var row = new SessionRow(Session(stack: XamlStack.Unknown, reason: "none of its loaded modules is a XAML framework's"));
 
-		row.XamlFact.ShouldContain("WPF", Case.Sensitive);
-		row.XamlFact.ShouldContain("PresentationFramework.dll", Case.Sensitive);
-		row.XamlFact.ShouldContain("Only UWP and WinUI", Case.Sensitive);
+		row.XamlFact.ShouldContain("no XAML framework", Case.Sensitive);
+		row.XamlFact.ShouldContain("none of its loaded modules", Case.Sensitive);
+		row.XamlFact.ShouldContain("Only UWP, WinUI and WPF", Case.Sensitive);
 	}
 
 	/// <summary>

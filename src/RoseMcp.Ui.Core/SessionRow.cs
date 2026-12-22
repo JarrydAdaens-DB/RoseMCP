@@ -626,10 +626,10 @@ public sealed class SessionRow : Observable
 	}
 
 	/// <summary>
-	/// Whether a target's UI can be inspected at all: the two frameworks RoseMCP ships a tap for, and any
-	/// framework a dropped-in tap serves. WPF has no tap, and Unknown is not a framework.
+	/// Whether a target's UI can be inspected at all: the three frameworks RoseMCP ships a tap for, and any
+	/// framework a dropped-in tap serves. Unknown is not a framework.
 	/// </summary>
-	public static bool Inspectable(XamlStack stack) => stack is XamlStack.Uwp or XamlStack.WinUi or XamlStack.Tap;
+	public static bool Inspectable(XamlStack stack) => stack is XamlStack.Uwp or XamlStack.WinUi or XamlStack.Wpf or XamlStack.Tap;
 
 	/// <summary>
 	/// What can be inspected, or why nothing can, naming the target's framework and how that was
@@ -647,14 +647,17 @@ public sealed class SessionRow : Observable
 
 		if (!Inspectable(summary.XamlStack))
 		{
-			return $"No visual tree: {named} ({summary.XamlStackReason}). Only UWP and WinUI targets, and those a dropped-in tap serves, can be inspected.";
+			return $"No visual tree: {named} ({summary.XamlStackReason}). Only UWP, WinUI and WPF targets, and those a dropped-in tap serves, can be inspected.";
 		}
 
+		// A native tap is injected; WPF's and a dropped-in one are loaded through an endpoint in the app, so
+		// "injected" would name a mechanism they do not use.
+		var injected = summary.XamlStack is XamlStack.Uwp or XamlStack.WinUi;
 		var provider = summary.XamlProvider switch
 		{
 			LiveXamlProvider.Resident => "provider resident",
-			LiveXamlProvider.Lost => "provider gone; the next read injects again",
-			_ => "not injected yet",
+			LiveXamlProvider.Lost => injected ? "provider gone; the next read injects again" : "provider gone; the next read loads it again",
+			_ => injected ? "not injected yet" : "not loaded yet",
 		};
 
 		return $"{named}{Format.Separator}{provider}";
