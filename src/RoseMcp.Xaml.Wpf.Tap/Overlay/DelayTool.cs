@@ -73,6 +73,12 @@ internal sealed class DelayTool : OverlayTool, ISelectCountdown
 		overlay.Moved -= _followed;
 		_menu?.Dispose();
 		_menu = null;
+
+		// A timer belongs to the dispatcher it was made on, and the tool outlives the overlay: the next overlay may
+		// be over a window on another UI thread, where a countdown on this one would tick on the wrong thread or,
+		// once that thread has shut down, never.
+		if (_timer is not null) _timer.Tick -= OnTick;
+		_timer = null;
 		_sweep = null;
 		_digit = null;
 

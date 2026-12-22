@@ -143,6 +143,10 @@ internal sealed class ZoomTool : OverlayTool
 
 		Leave(_shown);
 		_shown = ZoomKind.Off;
+
+		// A timer belongs to the dispatcher it was made on, and the tool outlives the overlay: the next overlay may
+		// be over a window on another UI thread, where this one's ticks would land on the wrong thread or never.
+		_lensTimer = null;
 		_screen?.Dispose();
 		_screen = null;
 		_lensBitmap = null;
