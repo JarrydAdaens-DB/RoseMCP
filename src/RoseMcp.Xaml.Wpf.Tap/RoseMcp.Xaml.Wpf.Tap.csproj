@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Loaded into the target app's own runtime by the endpoint the startup hook starts, so it targets the
+         oldest runtime the WPF tap serves: a net8.0-windows build binds to the WPF of whatever newer runtime
+         the app runs on. AnyCPU, so one file serves every architecture. -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- UseWPF drops System.IO from the implicit usings, and the contract's files expect it. -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <!-- The tap contract's protocol, compiled in and internal, as every tap compiles it. Nothing of RoseMCP's
+       is referenced: the endpoint loads this into a collectible context of its own inside somebody else's
+       app, and a reference would be one more assembly to resolve there. -->
+  <ItemGroup>
+    <Compile Include="..\..\external\RoseMcp.Tap\Protocol\*.cs" Link="Tap\Protocol\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

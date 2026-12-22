@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Loaded into the target app's own runtime, so it targets the oldest runtime the WPF tap serves
+         rather than the repository's: a .NET 8 app cannot load a net11.0 assembly, and one built for
+         net8.0 binds to whatever newer runtime an app runs on. AnyCPU, because the app's architecture is
+         the app's business and one file serves them all. -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <IsPackable>false</IsPackable>
+    <!-- The runtime finds a startup hook's type by its exact name, StartupHook in no namespace, so the
+         one file that declares it cannot match a folder. -->
+    <NoWarn>$(NoWarn);IDE0130</NoWarn>
+  </PropertyGroup>
+
+  <!-- The tap contract, compiled in as a framework compiles it: internal, with nothing of RoseMCP's
+       referenced. The endpoint is what the hook exists to start. -->
+  <ItemGroup>
+    <Compile Include="..\..\external\RoseMcp.Tap\Protocol\*.cs" Link="Tap\Protocol\%(Filename)%(Extension)" />
+    <Compile Include="..\..\external\RoseMcp.Tap\Endpoint\*.cs" Link="Tap\Endpoint\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
