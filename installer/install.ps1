@@ -228,6 +228,9 @@ function Remove-Install
     # so which way RoseMCP was installed does not change what removing it leaves behind.
     Remove-Item -LiteralPath "$Root/Logs" -Recurse -Force -ErrorAction SilentlyContinue
 
+    # What an open WPF app still has loaded stays behind, and nothing else depends on it going.
+    Remove-Item -LiteralPath "$Root/wpf-tap" -Recurse -Force -ErrorAction SilentlyContinue
+
     if ($Purge)
     {
         Remove-Item -LiteralPath "$Root/settings.json" -Force -ErrorAction SilentlyContinue

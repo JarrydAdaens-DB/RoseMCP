@@ -161,8 +161,9 @@ internal static class WpfTapRoute
 
 	/// <summary>
 	/// Where staged copies go: <c>BinaryVibrance/RoseMCP/wpf-tap</c> under local application data, or under the
-	/// folder <see cref="RoseSettingsFile.LocalAppDataVariable"/> names. Not under the install, which a deploy
-	/// replaces, and not under the temporary folder, which a cleanup empties under a running app.
+	/// folder <see cref="RoseSettingsFile.LocalAppDataVariable"/> names. That is inside the install where RoseMCP is
+	/// installed to its default folder, so <c>Clear-InstallPayload</c> names it among the folders it keeps. Not under the
+	/// temporary folder, which a cleanup empties under a running app.
 	/// </summary>
 	public static string StagingRoot()
 	{

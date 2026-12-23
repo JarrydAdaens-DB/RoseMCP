@@ -1036,8 +1036,11 @@ function Clear-InstallPayload
         version that never shipped it.
 
         Logs/ and taps/ are the directories that are not payload: one is what RoseMCP wrote, the other
-        what somebody dropped in for it to load into their apps. Everything else at the root -- the
-        satellite assembly folders, tray/, inspector/, live-app/ -- came from a publish and goes. The two
+        what somebody dropped in for it to load into their apps. wpf-tap/ is the third: the copies of the
+        startup hook that inspected WPF apps have loaded. Windows will not delete one while its app runs, so
+        clearing it would stop a deploy halfway, with the tray down and most of the install gone, until the
+        person found the app and closed it. The host sweeps the ones no app holds. Everything else at the root -- the
+        satellite assembly folders, tray/, inspector/, live-app/ -- came from a publish and goes. The three
         are named here rather than read from the layout, because removing an install has no layout to
         read.
 
@@ -1053,7 +1056,7 @@ function Clear-InstallPayload
 
     if (-not (Test-Path $Root)) { return }
 
-    $kept = @('Logs', 'taps')
+    $kept = @('Logs', 'taps', 'wpf-tap')
     if ($KeepCurrentRelay -and (Test-RelayCurrent -Root $Root)) { $kept += (Get-PublishedLayout).relay.folder }
 
     Get-ChildItem -LiteralPath $Root -Directory |

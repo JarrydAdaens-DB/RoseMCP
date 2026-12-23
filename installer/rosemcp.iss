@@ -173,6 +173,8 @@ Filename: "{app}\tray\RoseMcp.Tray.exe"; \
 Type: filesandordirs; Name: "{app}\Logs"
 ; taps\ is deliberately not listed either, for the reason settings are not: a tap dropped in is
 ; somebody's own file, and the next install looks for it in the same place.
+; The hook copies inspected WPF apps loaded. One an app still holds is left; the rest go.
+Type: filesandordirs; Name: "{app}\wpf-tap"
 ; The relay, which an install that kept it never recorded laying down.
 Type: filesandordirs; Name: "{app}\relay"
 ; The install root itself, once its contents are gone. Inno removes only the files it laid down, and

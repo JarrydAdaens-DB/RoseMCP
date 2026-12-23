@@ -155,7 +155,9 @@ Read before changing `XamlStackModules`, architecture detection, `tools/deploy.p
   overwrite it; the host copies both into `BinaryVibrance/RoseMCP/wpf-tap/{version}` under local
   application data, the folder named for both files' content (`ManagedTapStaging`), and applies from
   that. The first WPF load in a host sweeps other versions' folders older than an hour, hook first, and
-  keeps any whose hook Windows refuses to delete because an app has it loaded. See
+  keeps any whose hook Windows refuses to delete because an app has it loaded. That folder is inside the default
+  install root, so `Clear-InstallPayload` names it among those it keeps: a clear that reached a loaded hook would
+  stop a deploy after the old install had gone and before the new one arrived. See
   [the decision](../decisions/a-wpf-tap-is-loaded-through-a-startup-hook-the-runtime-applies.md).
 - **A build is named by its commit, and every handshake compares commits.** Each host sends
   `BuildIdentity.ToHandshake()` as its `ServerInfo.Version` -- the version with the commit as build
