@@ -98,7 +98,7 @@ jobs:
           # only its own path.
           # ProbeAppCategoryTests holds this against the test project's reference graph, so a new
           # reference fails there until it is added here or named as one no probe-app test reaches.
-          probes='^(src/RoseMcp\.(Broker|Contracts|Logging|Settings|Solutions|LiveApp|Symbols|XamlDiff)/|src/RoseMcp\.Xaml(\.Uwp|\.WinUi)?\.Tap/|src/RoseMcp\.Xaml\.Wpf\.(Tap|StartupHook)/|tests/apps/|tests/RoseMcp\.(IntegrationTests|TestSupport)/|external/RoseMcp\.Tap$|Directory\.(Build|Packages)\.props$|global\.json$|\.github/workflows/ci\.yml$)'
+          probes='^(src/RoseMcp\.(Broker|Contracts|Logging|Server|Settings|Solutions|LiveApp|Symbols|XamlDiff)/|src/RoseMcp\.Xaml(\.Uwp|\.WinUi)?\.Tap/|src/RoseMcp\.Xaml\.Wpf\.(Tap|StartupHook)/|tests/apps/|tests/RoseMcp\.(IntegrationTests|TestSupport)/|external/RoseMcp\.Tap$|Directory\.(Build|Packages)\.props$|global\.json$|\.github/workflows/ci\.yml$)'
 
           if grep -Eq "$providers" <<< "$changed"; then p=true; else p=false; fi
           if grep -Evq "$unseen" <<< "$changed"; then i=true; else i=false; fi
@@ -355,10 +355,39 @@ jobs:
           submodules: true
           fetch-depth: 0
 
+      # .NET 8 as well, whose desktop runtime the WPF probe runs on: it is the oldest the WPF tap serves.
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '11.0.x'
+          dotnet-version: |
+            8.0.x
+            11.0.x
+
+      # The x86 WPF probe runs on .NET 8's desktop runtime and the x86 debug host on this repository's own, and a
+      # hosted runner carries neither. DOTNET_ROOT_X86 for the reasons the integration job gives where it does the same.
+      - name: Install the x86 .NET runtimes
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'dotnet-x86'
+          $installer = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+
+          $targetFramework = @(([xml] (Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.TargetFramework | Where-Object { $_ })[0]
+          if ($targetFramework -notmatch '^net(\d+)\.0$') { throw "Directory.Build.props targets '$targetFramework', which names no .NET channel." }
+          $major = $Matches[1]
+
+          Invoke-WebRequest -UseBasicParsing 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installer
+          & $installer -Architecture x86 -Runtime dotnet -Channel "$major.0" -InstallDir $installDir
+          & $installer -Architecture x86 -Runtime dotnet -Channel '8.0' -InstallDir $installDir
+          & $installer -Architecture x86 -Runtime windowsdesktop -Channel '8.0' -InstallDir $installDir
+
+          $runtimes = @(& (Join-Path $installDir 'dotnet.exe') --list-runtimes)
+          $runtimes
+          foreach ($needed in "Microsoft\.NETCore\.App $major\.", 'Microsoft\.NETCore\.App 8\.', 'Microsoft\.WindowsDesktop\.App 8\.')
+          {
+              if (-not ($runtimes -match "^$needed")) { throw "The x86 install in $installDir has no runtime matching '$needed'." }
+          }
+
+          "DOTNET_ROOT_X86=$installDir" >> $env:GITHUB_ENV
 
       # Registering a loose AppX layout, which is how every probe is installed, needs developer mode.
       # Set the way the Settings page sets it, then read back, because a write that did not take is

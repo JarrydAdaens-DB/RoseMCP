@@ -35,6 +35,7 @@ as building it, and nothing here makes that safer. Only open repositories you wo
 | `/operator/*` (the inspector's API) | Whoever holds the operator token | A bearer token compared in fixed time |
 | `GET /admin/workspaces`, `GET /admin/sessions` | Same as the MCP endpoint | Same as the MCP endpoint |
 | XAML provider pipe | The host's user, and packaged apps running as that user | The pipe's DACL |
+| WPF endpoint pipe, `rosemcp-wpf-{pid}`, open in an inspected WPF app until it exits | The app's user | The pipe is for the current user only, and it loads a tap only from the staging folder |
 | The Rose panel | Anybody using the debugged app's window | Nothing -- see below |
 
 - **Loopback is not a boundary on a developer machine.** Every local process can reach a loopback port,
@@ -109,6 +110,7 @@ variable first, then from the published layout, then from a build in the reposit
 | `ROSEMCP_WORKER` | The worker executable started for every solution |
 | `ROSEMCP_LIVEAPP_HOST` | The live-app host started for every debug session |
 | `ROSEMCP_XAML_PROVIDER` | The native DLL injected into every inspected app |
+| `ROSEMCP_WPF_TAP` | The folder of the startup hook and tap loaded into every inspected WPF app |
 | `ROSEMCP_APP` | The RoseMCP app the tray and the broker start, and hand their token to |
 
 Whoever controls the broker's environment chooses what runs as the user and what is loaded into the
@@ -232,6 +234,10 @@ controls exist for.
   it allows one instance, and its DACL grants the user full control and the two AppContainer SIDs read
   and write. An AppContainer access check needs the user's SID as well, so another user's packaged apps
   are refused; a packaged app of the same user would need the GUID to find it.
+- **WPF is different.** Nothing is injected: the runtime applies a managed startup hook, asked over its own
+  diagnostics pipe, and the hook opens an endpoint that loads the tap. Both files are copied to
+  `%LOCALAPPDATA%\BinaryVibrance\RoseMCP\wpf-tap\{version}`, named for their content, and that copy is reused by
+  later sessions of the same build. The hook and its endpoint stay in the app after a detach, until it exits.
 - **The provider is never ejected.** Unloading it while its overlay is in the app's tree and its reader
   thread is running would crash an application that is not ours, so it stays loaded until the app
   exits. Detaching gives its framework interfaces back and leaves the DLL loaded.
