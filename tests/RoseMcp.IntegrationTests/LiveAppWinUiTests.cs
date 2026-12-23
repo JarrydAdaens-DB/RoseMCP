@@ -48,17 +48,24 @@ public sealed class LiveAppWinUiTests(WinUiProbeApp winui)
 
 		var session = await manager.StartAsync(target, cancellationToken);
 		var summary = session.Describe();
-		summary.State.ShouldBe(LiveAppSessionState.Ready,
-			$"expected Ready, got {summary.State}: {summary.Detail} (arch {summary.Architecture})");
+		try
+		{
+			summary.State.ShouldBe(LiveAppSessionState.Ready,
+				$"expected Ready, got {summary.State}: {summary.Detail} (arch {summary.Architecture})");
 
-		var marker = await WaitForEventAsync(
-			session,
-			entry => entry.Kind == LiveDebugEventKind.ExceptionFirstChance
-				&& (entry.ExceptionType?.Contains("RoseWinUiProbeException") ?? false),
-			cancellationToken);
-		marker.ShouldNotBeNull();
+			var marker = await WaitForEventAsync(
+				session,
+				entry => entry.Kind == LiveDebugEventKind.ExceptionFirstChance
+					&& (entry.ExceptionType?.Contains("RoseWinUiProbeException") ?? false),
+				cancellationToken);
+			marker.ShouldNotBeNull();
 
-		(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
+			(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
+		}
+		finally
+		{
+			EndIfRunning(summary.TargetProcessId);
+		}
 	}
 
 	/// <summary>
@@ -136,36 +143,43 @@ public sealed class LiveAppWinUiTests(WinUiProbeApp winui)
 
 		var session = await manager.StartAsync(target, cancellationToken);
 		var summary = session.Describe();
-		summary.State.ShouldBe(LiveAppSessionState.Ready,
-			$"expected Ready, got {summary.State}: {summary.Detail} (arch {summary.Architecture})");
-
-		// Well into running, so an empty tree cannot be an app that has not built one yet.
-		var running = await WaitForEventAsync(
-			session,
-			entry => entry.Kind == LiveDebugEventKind.ExceptionFirstChance
-				&& (entry.ExceptionType?.Contains("RoseWinUiProbeException") ?? false),
-			cancellationToken);
-		running.ShouldNotBeNull();
-
-		var tree = await session.ReadXamlTreeAsync(cancellationToken);
-		(tree.Detail is null).ShouldBeTrue($"expected a tree, got detail: {tree.Detail}");
-		tree.Nodes.ShouldNotBeEmpty();
-
-		// The same names the UWP probe declares, because the two apps mirror each other on purpose.
-		foreach (var name in new[] { "RootGrid", "Panel", "Pane", "Counter", "Caption" })
+		try
 		{
-			tree.Nodes.ShouldContain(node => node.Name == name);
+			summary.State.ShouldBe(LiveAppSessionState.Ready,
+				$"expected Ready, got {summary.State}: {summary.Detail} (arch {summary.Architecture})");
+
+			// Well into running, so an empty tree cannot be an app that has not built one yet.
+			var running = await WaitForEventAsync(
+				session,
+				entry => entry.Kind == LiveDebugEventKind.ExceptionFirstChance
+					&& (entry.ExceptionType?.Contains("RoseWinUiProbeException") ?? false),
+				cancellationToken);
+			running.ShouldNotBeNull();
+
+			var tree = await session.ReadXamlTreeAsync(cancellationToken);
+			(tree.Detail is null).ShouldBeTrue($"expected a tree, got detail: {tree.Detail}");
+			tree.Nodes.ShouldNotBeEmpty();
+
+			// The same names the UWP probe declares, because the two apps mirror each other on purpose.
+			foreach (var name in new[] { "RootGrid", "Panel", "Pane", "Counter", "Caption" })
+			{
+				tree.Nodes.ShouldContain(node => node.Name == name);
+			}
+
+			// Rooting works the same here: a named element's subtree carries its descendants and not its
+			// parent. Asserted on WinUI too because the address grammar is computed from the live tree,
+			// and the live tree is the half that differs between the frameworks.
+			var panelSubtree = await session.ReadXamlTreeAsync("Panel", offset: 0, limit: 0, cancellationToken);
+			panelSubtree.Nodes.ShouldContain(node => node.Name == "Panel");
+			panelSubtree.Nodes.ShouldContain(node => node.Name == "Caption");
+			panelSubtree.Nodes.ShouldNotContain(node => node.Name == "RootGrid");
+
+			(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
 		}
-
-		// Rooting works the same here: a named element's subtree carries its descendants and not its
-		// parent. Asserted on WinUI too because the address grammar is computed from the live tree,
-		// and the live tree is the half that differs between the frameworks.
-		var panelSubtree = await session.ReadXamlTreeAsync("Panel", offset: 0, limit: 0, cancellationToken);
-		panelSubtree.Nodes.ShouldContain(node => node.Name == "Panel");
-		panelSubtree.Nodes.ShouldContain(node => node.Name == "Caption");
-		panelSubtree.Nodes.ShouldNotContain(node => node.Name == "RootGrid");
-
-		(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
+		finally
+		{
+			EndIfRunning(summary.TargetProcessId);
+		}
 	}
 
 	/// <summary>

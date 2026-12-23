@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json;
 
 using Microsoft.Extensions.Logging;
@@ -942,6 +943,43 @@ public sealed class LiveAppSession : IAsyncDisposable
 		}
 	}
 
+	/// <summary>How long a host that has detached is given to leave by itself: it has only its own files to put away.</summary>
+	private static readonly TimeSpan HostLeaveBudget = TimeSpan.FromSeconds(10);
+
+	/// <summary>
+	/// Waits for the host to exit after a detach, and ends it alone if it does not.
+	/// <para>
+	/// Before the client is disposed, because that kills the host's whole process tree and an app the host launched is
+	/// in it: the detach promised to leave the app running, and it would be ended a moment later with whatever the
+	/// person had unsaved. The host stops itself once it has let go of the target, and an app whose parent has exited is
+	/// in nobody's tree.
+	/// </para>
+	/// </summary>
+	private async Task LetHostLeaveAsync()
+	{
+		if (Target.Kind == LiveAppTargetKind.AttachProcess || HostProcessId is not { } pid) return;
+
+		try
+		{
+			using var host = Process.GetProcessById(pid);
+			using var budget = new CancellationTokenSource(HostLeaveBudget);
+			try
+			{
+				await host.WaitForExitAsync(budget.Token);
+			}
+			catch (OperationCanceledException)
+			{
+				_logger.LogWarning("The live-app host for {Target} did not leave after it detached, so it was ended.", Target.Description);
+				host.Kill(entireProcessTree: false);
+				await host.WaitForExitAsync(CancellationToken.None);
+			}
+		}
+		catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+		{
+			// Gone already, which is what this waits for.
+		}
+	}
+
 	public async ValueTask DisposeAsync()
 	{
 		var hostGone = !IsAlive;
@@ -980,6 +1018,8 @@ public sealed class LiveAppSession : IAsyncDisposable
 				_logger.LogWarning(exception, "Detaching the live-app host for {Target} failed.", Target.Description);
 			}
 		}
+
+		if (!hostGone && DetachFailure is null) await LetHostLeaveAsync();
 
 		try
 		{

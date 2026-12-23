@@ -200,10 +200,20 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 			fontStyle.Value.ShouldBe("Italic");
 			fontStyle.SourceFile.ShouldNotBeNull("a style's value names the style it came from").ShouldEndWith("mainwindow.xaml", Case.Insensitive);
 			fontStyle.SourceLine.ShouldBe(MarkupLineOf("x:Key=\"ProbeStyle\""));
+
+			// Detaching leaves the app running, as the tool promises, and it answers a second session. The host it was a
+			// child of has gone by now, and an app ended with it takes whatever the person had unsaved.
+			(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
+			await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+			using (var app = Process.GetProcessById(pid)) app.HasExited.ShouldBeFalse();
+
+			var again = await manager.StartAsync(AttachTo(pid), cancellationToken);
+			(await again.ReadXamlTreeAsync(cancellationToken)).Nodes.ShouldContain(node => node.Name == "Caption");
+			(await manager.CloseAsync(again.SessionId, cancellationToken)).ShouldBeTrue();
 		}
 		finally
 		{
-			(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
+			await manager.CloseAsync(session.SessionId, CancellationToken.None);
 			EndIfRunning(pid);
 		}
 	}
@@ -301,19 +311,6 @@ public sealed class LiveAppWpfTests(WpfProbeApp wpf)
 		}
 
 		throw new InvalidOperationException($"The WPF probe's markup holds no {declaration}.");
-	}
-
-	private static void EndIfRunning(int pid)
-	{
-		try
-		{
-			using var process = Process.GetProcessById(pid);
-			if (!process.HasExited) process.Kill(entireProcessTree: true);
-		}
-		catch (ArgumentException)
-		{
-			// Already gone, which is what closing a launched session does.
-		}
 	}
 
 	private static async Task WaitForWindowAsync(Process child, CancellationToken cancellationToken)

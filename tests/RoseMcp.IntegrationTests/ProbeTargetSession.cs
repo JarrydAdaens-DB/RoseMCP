@@ -110,6 +110,25 @@ internal static class ProbeTargetSession
 		return null;
 	}
 
+	/// <summary>
+	/// Ends an app a test launched, if it is still there. A detach leaves a launched app running, so a test that launches
+	/// one has to end it: left up, its window covers the next test's app and every click meant for that one.
+	/// </summary>
+	internal static void EndIfRunning(int? pid)
+	{
+		if (pid is not { } id) return;
+
+		try
+		{
+			using var process = Process.GetProcessById(id);
+			if (!process.HasExited) process.Kill(entireProcessTree: true);
+		}
+		catch (ArgumentException)
+		{
+			// Already gone.
+		}
+	}
+
 	internal static Process StartProcess(string path)
 	{
 		var start = new ProcessStartInfo(path)

@@ -71,7 +71,7 @@ public sealed class LiveAppWpfParityTests(WpfProbeApp wpf)
 		finally
 		{
 			(await manager.CloseAsync(session.SessionId, cancellationToken)).ShouldBeTrue();
-			if (pid is { } id) EndIfRunning(id);
+			EndIfRunning(pid);
 		}
 	}
 
@@ -464,19 +464,6 @@ public sealed class LiveAppWpfParityTests(WpfProbeApp wpf)
 			if (!child.HasExited) child.Kill(entireProcessTree: true);
 			child.Dispose();
 			throw;
-		}
-	}
-
-	private static void EndIfRunning(int pid)
-	{
-		try
-		{
-			using var process = Process.GetProcessById(pid);
-			if (!process.HasExited) process.Kill(entireProcessTree: true);
-		}
-		catch (ArgumentException)
-		{
-			// Already gone, which is what closing a launched session does.
 		}
 	}
 
