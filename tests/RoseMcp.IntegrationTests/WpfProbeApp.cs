@@ -76,7 +76,11 @@ public sealed class WpfProbeApp
 		{
 			if (_x86Executable is not null) return _x86Executable;
 
-			var x86Dotnet = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "dotnet", "dotnet.exe");
+			// Where an x86 app looks: the variable first, then where the installer puts it.
+			var x86Root = Environment.GetEnvironmentVariable("DOTNET_ROOT_X86") is { Length: > 0 } configured
+				? configured
+				: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "dotnet");
+			var x86Dotnet = Path.Combine(x86Root, "dotnet.exe");
 			var hasDesktop8 = File.Exists(x86Dotnet)
 				&& RunProcess(x86Dotnet, "--list-runtimes").Output.Split('\n').Any(line => line.StartsWith("Microsoft.WindowsDesktop.App 8.", StringComparison.Ordinal));
 			if (!hasDesktop8) MachineLimit.Reached("There is no x86 Microsoft.WindowsDesktop.App 8.x runtime to run the x86 WPF probe app on.");

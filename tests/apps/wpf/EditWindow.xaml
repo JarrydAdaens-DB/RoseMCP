@@ -1,0 +1,34 @@
+<Window
+    x:Class="Rose.ProbeApp.Wpf.EditWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Rose WPF Probe, edits"
+    Width="320"
+    Height="420">
+
+    <!-- The markup shapes a live edit gets wrong in a way that still looks like success: a two-way binding on app data,
+         a control whose header and body are the same type, a container that holds one child, an unnamed element
+         beside a named one of its type, and a style only this window declares. -->
+    <Window.Resources>
+        <Style x:Key="LocalStyle" TargetType="Button">
+            <Setter Property="Tag" Value="styled here" />
+        </Style>
+    </Window.Resources>
+    <StackPanel x:Name="Edits">
+        <CheckBox x:Name="Bound" IsChecked="{Binding Saved, Mode=TwoWay}" Content="saved" />
+        <TextBlock x:Name="Writes" Text="writes: 0" />
+        <GroupBox>
+            <GroupBox.Header>
+                <TextBlock Text="header" />
+            </GroupBox.Header>
+            <TextBlock Text="body" />
+        </GroupBox>
+        <Border x:Name="Single">
+            <TextBlock Text="original" />
+        </Border>
+        <StackPanel x:Name="Siblings">
+            <Border x:Name="Doomed" Width="10" Height="4" />
+            <Border Width="20" Height="4" />
+        </StackPanel>
+    </StackPanel>
+</Window>

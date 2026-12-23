@@ -1,9 +1,11 @@
 using System.Collections;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -39,19 +41,22 @@ namespace RoseMcp.Xaml.Wpf.Tap;
 /// </summary>
 internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 {
-	/// <summary>
-	/// Whether an add or a removal may use a single-child slot -- a <see cref="Decorator"/>'s <c>Child</c>, a
-	/// <see cref="ContentControl"/>'s <c>Content</c> -- where the native taps accept only a collection. On, because
-	/// a <c>Border</c> holding one element is the commonest shape in WPF markup and an add that built one would
-	/// otherwise fail on its first nested child; an add never replaces what a slot already holds.
-	/// </summary>
-	public static bool SingleChildSlots { get; set; } = true;
-
 	private const string Applied = "applied";
 
 	private readonly List<object> _built = [];
 	private readonly HashSet<object> _attached = new(ReferenceEqualityComparer.Instance);
 	private readonly List<TapChange> _changes = [];
+
+	// The slots something failed to build into, each with the first reason. An add or a resource replacement made from
+	// one is refused: a half-built element in the app reads as a success on screen and a failure in the reply, and
+	// asking again adds a second.
+	private readonly Dictionary<string, string> _failed = new(StringComparer.Ordinal);
+
+	// Removals already settled by the add that took their place, by position in the batch, with the row's answer.
+	private readonly Dictionary<int, (string Status, ulong Handle)> _settled = [];
+
+	private IReadOnlyList<TapApplyCommand> _commands = [];
+	private int _position;
 
 	/// <summary>The property changes this batch made on elements already in the app, in order. What the change marks draw.</summary>
 	public IReadOnlyList<TapChange> Changes => _changes;
@@ -68,10 +73,14 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 		// reached by another's command.
 		tree.ClearSlots();
 		_changes.Clear();
+		_failed.Clear();
+		_settled.Clear();
+		_commands = commands;
 
 		var rows = new StringBuilder();
-		foreach (var command in commands)
+		for (_position = 0; _position < commands.Count; _position++)
 		{
+			var command = commands[_position];
 			ulong handle = 0;
 			var old = string.Empty;
 			string status;
@@ -94,6 +103,8 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 				// failed; the batch goes on, and the app does not die of it.
 				status = $"{command.Op} failed: {exception.GetType().Name}: {exception.Message}";
 			}
+
+			if (status != Applied && TapTree.IsSlot(command.Target)) _failed.TryAdd(command.Target, status);
 
 			// A property that changed on an element already in the app is what the person is shown. One set on an
 			// element this batch built is not: the element is the change.
@@ -124,7 +135,16 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 		foreach (var command in commands)
 		{
 			if (command.Op == TapCommands.CreateInstance || TapTree.IsSlot(command.Target)) continue;
-			if (tree.Resolve(command.Target, out var handle).Length > 0) continue;
+
+			ulong handle;
+			if (ClassRoot(command.Target) is { } wanted)
+			{
+				if (RootOfClass(tree, wanted.Class, out handle).Length > 0) continue;
+			}
+			else if (tree.Resolve(RootByBaseType(tree, command.Target) ?? command.Target, out handle).Length > 0)
+			{
+				continue;
+			}
 
 			if (TapHandles.Resolve(handle) is DispatcherObject { Dispatcher: { } owner }) return owner;
 		}
@@ -143,14 +163,14 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 		if (target is not DependencyObject element) return "property not found";
 		if (TapTypes.Property(element, command.Property, tree.QualifiedTypesNamed(OwnerOf(command.Property))) is not { } property)
 		{
-			return "property not found";
+			return NoProperty(element, command.Property);
 		}
 
 		old = Rendered(element, property);
 		if (property.ReadOnly) return ReadOnly(property);
 
 		var value = command.Value;
-		if (MarkupExtension(value) is { } extension) return SetFromExtension(element, property, extension);
+		if (MarkupExtension(value) is { } extension) return SetFromExtension(command.Target, element, property, extension);
 
 		object? converted;
 		Type convertedAs;
@@ -165,7 +185,7 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 
 		try
 		{
-			element.SetValue(property, converted);
+			SetLocal(element, property, converted);
 		}
 		catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
 		{
@@ -207,6 +227,12 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 	// index and a live position are not always the same number, and it is the live one that is about to change.
 	private string RemoveChild(TapApplyCommand command, out ulong handle)
 	{
+		if (_settled.TryGetValue(_position, out var settled))
+		{
+			handle = settled.Handle;
+			return settled.Status;
+		}
+
 		var unresolved = Resolve(command.Target, out handle, out var target);
 		if (unresolved.Length > 0) return unresolved;
 
@@ -238,11 +264,11 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 				items.Items.Remove(child);
 				return true;
 
-			case Decorator decorator when SingleChildSlots && ReferenceEquals(decorator.Child, child):
+			case Decorator decorator when ReferenceEquals(decorator.Child, child):
 				decorator.Child = null;
 				return true;
 
-			case ContentControl content when SingleChildSlots && ReferenceEquals(content.Content, child):
+			case ContentControl content when ReferenceEquals(content.Content, child):
 				content.Content = null;
 				return true;
 
@@ -280,16 +306,57 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 	}
 
 	// Puts a built instance into its new parent. Refused rather than guessed at where the parent has nowhere to
-	// put a child: a Border's content is its Child, and one already holding something is not given a second.
+	// put a child, or where any part of the instance was not built.
 	private string AddChild(TapApplyCommand command, out ulong handle)
 	{
 		var unresolvedParent = Resolve(command.Target, out handle, out var parent);
 		if (unresolvedParent.Length > 0) return unresolvedParent;
 
+		if (parent is Panel { IsItemsHost: true } host && ItemsControl.GetItemsOwner(host) is { } itemsOwner) parent = itemsOwner;
+
+		// A Border's Child and a ContentControl's Content hold one element, so markup that swaps it arrives as an add
+		// into a full slot and a removal after it. Taken one at a time the add is refused and the removal then leaves
+		// the slot empty, so the two are settled together here: the new child takes the old one's place, or the old
+		// one stays.
+		var occupant = parent switch
+		{
+			Decorator decorator => decorator.Child,
+			ContentControl control => control.Content,
+			_ => null,
+		};
+		var removal = occupant is null ? -1 : RemovalOf(occupant);
+
+		string status;
+		try
+		{
+			status = Attach(command, parent, occupant is not null && removal < 0 ? occupant : null);
+		}
+		catch when (removal >= 0)
+		{
+			Keep(parent!, occupant!, removal);
+			throw;
+		}
+
+		if (removal < 0) return status;
+
+		if (status != Applied)
+		{
+			Keep(parent!, occupant!, removal);
+			return status;
+		}
+
+		var gone = TapHandles.For(occupant!);
+		tree.ForgetSubtree(gone);
+		_settled[removal] = (Applied, gone);
+		return Applied;
+	}
+
+	private string Attach(TapApplyCommand command, object? parent, object? inTheWay)
+	{
+		if (_failed.ContainsKey(command.Arg)) return "not added: part of it could not be built";
+
 		var unresolvedChild = Resolve(command.Arg, out _, out var child);
 		if (unresolvedChild.Length > 0) return unresolvedChild;
-
-		if (parent is Panel { IsItemsHost: true } host && ItemsControl.GetItemsOwner(host) is { } itemsOwner) parent = itemsOwner;
 
 		switch (parent)
 		{
@@ -297,31 +364,27 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 				if (child is not UIElement element) return $"cannot add: a {child!.GetType().Name} is not a UIElement, and a panel holds only those";
 
 				panel.Children.Insert(Math.Clamp(command.Index, 0, panel.Children.Count), element);
-				_attached.Add(element);
-				return Applied;
+				break;
 
 			case ItemsControl { ItemsSource: not null }:
 				return "cannot add: its items come from ItemsSource, which a live edit does not add to";
 
 			case ItemsControl items:
 				items.Items.Insert(Math.Clamp(command.Index, 0, items.Items.Count), child);
-				_attached.Add(child!);
-				return Applied;
+				break;
 
-			case Decorator decorator when SingleChildSlots:
+			case Decorator decorator:
 				if (child is not UIElement content) return $"cannot add: a {child!.GetType().Name} is not a UIElement, and a {parent.GetType().Name}'s Child holds only those";
-				if (decorator.Child is not null) return $"cannot add: its Child already holds a {decorator.Child.GetType().Name}, and a {parent.GetType().Name} holds one";
+				if (inTheWay is not null) return $"cannot add: its Child already holds a {inTheWay.GetType().Name}, and a {parent.GetType().Name} holds one";
 
 				decorator.Child = content;
-				_attached.Add(content);
-				return Applied;
+				break;
 
-			case ContentControl control when SingleChildSlots:
-				if (control.Content is not null) return $"cannot add: its Content is already set, and a {parent.GetType().Name} holds one";
+			case ContentControl control:
+				if (inTheWay is not null) return $"cannot add: its Content is already set, and a {parent.GetType().Name} holds one";
 
 				control.Content = child;
-				_attached.Add(child!);
-				return Applied;
+				break;
 
 			default:
 				var collections = CollectionsOf(parent!);
@@ -329,6 +392,31 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 					? "cannot add: its parent exposes no children collection"
 					: $"cannot add: its parent exposes no children collection (it has {collections})";
 		}
+
+		_attached.Add(child!);
+		return Applied;
+	}
+
+	// Where later in the batch an element is removed, or -1. Resolved now, while the element is still where its
+	// address says.
+	private int RemovalOf(object element)
+	{
+		for (var i = _position + 1; i < _commands.Count; i++)
+		{
+			if (_commands[i].Op != TapCommands.RemoveChild) continue;
+			if (Resolve(_commands[i].Target, out _, out var target).Length == 0 && ReferenceEquals(target, element)) return i;
+		}
+
+		return -1;
+	}
+
+	// The occupant of a single-child slot stays because what was to replace it did not go in.
+	private void Keep(object parent, object occupant, int removal)
+	{
+		if (parent is Decorator decorator && !ReferenceEquals(decorator.Child, occupant)) decorator.Child = (UIElement)occupant;
+		if (parent is ContentControl control && !ReferenceEquals(control.Content, occupant)) control.Content = occupant;
+
+		_settled[removal] = ("not removed: what was to take its place was not added", TapHandles.For(occupant));
 	}
 
 	// Swaps what a key in an element's resource dictionary resolves to. What uses the key through DynamicResource
@@ -337,6 +425,8 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 	{
 		var unresolvedOwner = Resolve(command.Target, out handle, out var owner);
 		if (unresolvedOwner.Length > 0) return unresolvedOwner;
+
+		if (_failed.ContainsKey(command.Arg)) return "not replaced: part of the new resource could not be built";
 
 		var unresolvedValue = Resolve(command.Arg, out _, out var value);
 		if (unresolvedValue.Length > 0) return unresolvedValue;
@@ -364,85 +454,130 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 	// holds -- so a markup path walked visually either misses or, worse, lands on a template part of the same type
 	// and reports success. The visual walk stays as the fallback, for a path a live tree read handed out.
 	//
-	// An unnamed root is also found by a type the app's own root derives from, because markup's root is
-	// <Window x:Class=...> while the live root is the app's subclass, MainWindow, which counts under its own name.
+	// Markup that declares a class is addressed under it, and then only an element of that class will do as the root:
+	// the edited file's window may be closed while another is open.
 	private string Resolve(string target, out ulong handle, out object? resolved)
 	{
 		resolved = null;
 		handle = 0;
-		var rewritten = RootByBaseType(target);
-		var isPath = !TapTree.IsSlot(target) && (target.Contains('/') || target.Contains('['));
 
-		var logical = isPath ? ResolveLogically(rewritten ?? target) : null;
-		if (logical is not null)
+		if (ClassRoot(target) is { } wanted)
 		{
-			handle = TapHandles.For(logical);
-		}
-		else
-		{
-			var unresolved = tree.Resolve(target, out handle);
-			if (unresolved.Length > 0 && rewritten is not null) unresolved = tree.Resolve(rewritten, out handle);
-			if (unresolved.Length > 0) return unresolved;
+			var missing = InClass(wanted.Class, wanted.Below, out handle, out resolved);
+			return missing.Length > 0 ? missing : OnThisThread(resolved!);
 		}
 
-		resolved = logical ?? TapHandles.Resolve(handle);
-		if (resolved is null) return "target not found: the element it names has left the app";
+		var path = RootByBaseType(tree, target) ?? target;
+		var isPath = !TapTree.IsSlot(path) && (path.Contains('/') || path.Contains('['));
 
+		resolved = isPath ? ResolveLogically(null, path) : null;
+		if (resolved is not null)
+		{
+			handle = TapHandles.For(resolved);
+			return OnThisThread(resolved);
+		}
+
+		var unresolved = tree.Resolve(path, out handle);
+		if (unresolved.Length > 0) return unresolved;
+
+		resolved = TapHandles.Resolve(handle);
+		return resolved is null ? "target not found: the element it names has left the app" : OnThisThread(resolved);
+	}
+
+	private string OnThisThread(object resolved)
+	{
 		var elsewhere = resolved is DispatcherObject { Dispatcher: { } owner } && dispatcher is not null && owner != dispatcher;
-		if (elsewhere) return $"target is on another UI thread: {((DispatcherObject)resolved).Dispatcher.Thread.ManagedThreadId}";
+		return elsewhere ? $"target is on another UI thread: {((DispatcherObject)resolved).Dispatcher.Thread.ManagedThreadId}" : string.Empty;
+	}
 
+	// App.SettingsWindow[*]/rest, as the host spells an address in markup whose root declares a class.
+	private static (string Class, string Below)? ClassRoot(string target)
+	{
+		const string Any = "[*]";
+		var end = target.IndexOf(Any, StringComparison.Ordinal);
+		if (end <= 0) return null;
+
+		var rest = target[(end + Any.Length)..];
+		return (target[..end], rest.TrimStart('/'));
+	}
+
+	// The one live element of a class. A user control's markup is found this way too, wherever in the tree it sits.
+	// Several are refused, because markup is one file and the edit would have to pick one of them.
+	private static string RootOfClass(TapTree tree, string className, out ulong handle)
+	{
+		var live = tree.Nodes.Where(node => node.Type == className).ToList();
+		handle = live.Count == 1 ? live[0].Handle : 0;
+
+		return live.Count switch
+		{
+			0 => $"target not found: no {className}, the class this markup declares, is on screen in the app",
+			1 => string.Empty,
+			_ => $"target ambiguous: {live.Count} {className} are on screen, and a live edit changes one of them, so show only the one you mean",
+		};
+	}
+
+	private string InClass(string className, string rest, out ulong handle, out object? resolved)
+	{
+		resolved = null;
+		var missing = RootOfClass(tree, className, out handle);
+		if (missing.Length > 0) return missing;
+
+		if (TapHandles.Resolve(handle) is not { } root) return "target not found: the element it names has left the app";
+
+		resolved = root;
+		if (rest.Length == 0) return string.Empty;
+
+		resolved = ResolveLogically(root, rest);
+		if (resolved is null)
+		{
+			handle = 0;
+			return $"target not found: no {rest} in the {className} on screen";
+		}
+
+		handle = TapHandles.For(resolved);
 		return string.Empty;
 	}
 
-	// Window[0]/... where no root is a Window by local name, but a root derives from one: the same path with the
-	// first segment spelled as that root is counted. Null where the target is not shaped so, or nothing matches.
-	private string? RootByBaseType(string target)
+	// Window[0]/... in markup with no class, where no root is a Window by local name but exactly one derives from it:
+	// the same path with the first segment spelled as that root is counted. Null where the target is not shaped so,
+	// or where nothing or more than one thing matches, since which of several windows was meant is not known.
+	private static string? RootByBaseType(TapTree tree, string target)
 	{
 		if (TapTree.IsSlot(target) || target.StartsWith('#')) return null;
 
 		var slash = target.IndexOf('/');
 		var first = slash < 0 ? target : target[..slash];
-		var open = first.IndexOf('[');
-		if (open <= 0 || !first.EndsWith(']')) return null;
-		if (!int.TryParse(first[(open + 1)..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var wanted)) return null;
+		if (!first.EndsWith("[0]", StringComparison.Ordinal)) return null;
 
-		var baseName = first[..open];
+		var baseName = first[..^3];
 		var roots = tree.Nodes.Where(node => node.Parent == 0).OrderBy(node => node.ChildIndex).ToList();
 		if (roots.Any(root => TapTree.LocalType(root.Type) == baseName)) return null;
 
-		var position = 0;
-		foreach (var root in roots)
-		{
-			if (TapHandles.Resolve(root.Handle) is not { } live || !DerivesFrom(live.GetType(), baseName)) continue;
-			if (position++ != wanted) continue;
+		var derived = roots.Where(root => TapHandles.Resolve(root.Handle) is { } live && DerivesFrom(live.GetType(), baseName)).ToList();
+		if (derived.Count != 1) return null;
 
-			var local = TapTree.LocalType(root.Type);
-			var index = roots.TakeWhile(other => other != root).Count(other => TapTree.LocalType(other.Type) == local);
-			var rest = slash < 0 ? string.Empty : target[slash..];
-			return $"{local}[{index}]{rest}";
-		}
-
-		return null;
+		var rest = slash < 0 ? string.Empty : target[slash..];
+		return $"{TapTree.LocalType(derived[0].Type)}[0]{rest}";
 	}
 
 	// A markup path walked through the logical tree, counting as the diff counts: Type[i] is the i-th logical child
-	// whose local type name is Type, and #name is looked up in the snapshot's name index wherever it appears. The
-	// first segment counts among the snapshot's roots. Elements this batch attached are not counted, for the reason
-	// the snapshot is not re-read after an add: the old markup the removals were addressed in never had them. Null
-	// where any step misses, which sends the caller to the visual walk and its own words for the miss.
-	private object? ResolveLogically(string path)
+	// whose local type name is Type. From a root element where one is given, whose own name scope answers #name: the
+	// names in it are the names its markup declared, so one another window or a template also uses is no question.
+	// With no root the first segment counts among the snapshot's roots and #name is the snapshot's. Elements this
+	// batch attached are not counted, for the reason the snapshot is not re-read after an add: the old markup the
+	// removals were addressed in never had them. Null where any step misses.
+	private object? ResolveLogically(object? root, string path)
 	{
-		var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-		object? current = null;
+		var current = root;
+		var isFirst = root is null;
 
-		for (var s = 0; s < segments.Length; s++)
+		foreach (var segment in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
 		{
-			var segment = segments[s];
 			if (segment[0] == '#')
 			{
-				if (tree.Resolve(segment, out var named).Length > 0) return null;
-
-				current = TapHandles.Resolve(named);
+				current = root is not null ? Named(root, segment[1..])
+					: tree.Resolve(segment, out var named).Length > 0 ? null : TapHandles.Resolve(named);
+				isFirst = false;
 				if (current is null) return null;
 
 				continue;
@@ -453,9 +588,10 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 			if (!int.TryParse(segment[(open + 1)..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var wanted)) return null;
 
 			var type = segment[..open];
-			var siblings = s == 0
+			var siblings = isFirst
 				? tree.Nodes.Where(node => node.Parent == 0).OrderBy(node => node.ChildIndex).Select(node => TapHandles.Resolve(node.Handle))
-				: current is DependencyObject parent ? LogicalTreeHelper.GetChildren(parent).Cast<object?>() : [];
+				: current is DependencyObject parent ? MarkupChildren(parent) : [];
+			isFirst = false;
 
 			current = siblings
 				.OfType<DependencyObject>()
@@ -469,6 +605,27 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 		return current;
 	}
 
+	private static object? Named(object root, string name) => root switch
+	{
+		FrameworkElement element => element.FindName(name),
+		FrameworkContentElement content => content.FindName(name),
+		_ => null,
+	};
+
+	// The logical children that are children in markup. A headered control lists its header first, and markup writes
+	// that as a property, <GroupBox.Header>, which the diff does not count.
+	private static IEnumerable<object?> MarkupChildren(DependencyObject parent)
+	{
+		var header = parent switch
+		{
+			HeaderedContentControl content => content.Header,
+			HeaderedItemsControl items => items.Header,
+			_ => null,
+		};
+
+		return LogicalTreeHelper.GetChildren(parent).Cast<object?>().Where(child => header is null || !ReferenceEquals(child, header));
+	}
+
 	private static bool DerivesFrom(Type type, string baseName)
 	{
 		for (var current = type.BaseType; current is not null; current = current.BaseType)
@@ -479,10 +636,10 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 		return false;
 	}
 
-	// {x:Null}, {StaticResource key} and {DynamicResource key} are applied; any other extension is refused by name,
-	// because handing "{Binding Path}" to a converter would fail with a message about the text rather than the
-	// extension. "{}" escapes a literal brace, as XAML reads it.
-	private static string SetFromExtension(DependencyObject element, DependencyProperty property, (string Name, string Argument) extension)
+	// {x:Null}, {StaticResource key}, {DynamicResource key} and a plain {Binding path} are applied; any other extension
+	// is refused by name, because handing "{TemplateBinding X}" to a converter would fail with a message about the text
+	// rather than the extension. "{}" escapes a literal brace, as XAML reads it.
+	private string SetFromExtension(string target, DependencyObject element, DependencyProperty property, (string Name, string Argument) extension)
 	{
 		switch (extension.Name)
 		{
@@ -493,43 +650,172 @@ internal sealed class TapEdits(TapTree tree, Dispatcher? dispatcher)
 					return $"cannot convert '{{x:Null}}' to {property.PropertyType.Name}: it is a value type";
 				}
 
-				element.SetValue(property, null);
+				SetLocal(element, property, null);
 				return Applied;
+
+			case "Binding":
+				return SetBinding(element, property, extension.Argument);
 
 			case "StaticResource":
-				var found = element switch
-				{
-					FrameworkElement framework => framework.TryFindResource(extension.Argument),
-					FrameworkContentElement content => content.TryFindResource(extension.Argument),
-					_ => Application.Current?.TryFindResource(extension.Argument),
-				};
+			case "DynamicResource":
+				var written = $"{{{extension.Name} {extension.Argument}}}";
+				if (ResourceKey(extension.Argument) is not { } key) return $"cannot resolve {written}: its key names nothing in the app";
 
-				if (found is null) return $"cannot resolve {{StaticResource {extension.Argument}}}: no resource of that key is in reach of the element";
+				// Checked for DynamicResource as well, which WPF accepts for a key that is nowhere: the property then
+				// quietly holds nothing, and a mistyped key would be reported as applied.
+				var found = Resource(target, element, key);
+				if (found is null) return $"cannot resolve {written}: no resource of that key is in reach of the element";
 				if (!property.PropertyType.IsInstanceOfType(found))
 				{
-					return $"cannot convert '{{StaticResource {extension.Argument}}}' to {property.PropertyType.Name}: the resource is a {found.GetType().Name}";
+					return $"cannot convert '{written}' to {property.PropertyType.Name}: the resource is a {found.GetType().Name}";
 				}
 
-				element.SetValue(property, found);
-				return Applied;
+				if (extension.Name == "StaticResource")
+				{
+					SetLocal(element, property, found);
+					return Applied;
+				}
 
-			case "DynamicResource":
+				ReleaseBinding(element, property);
 				switch (element)
 				{
 					case FrameworkElement framework:
-						framework.SetResourceReference(property, extension.Argument);
+						framework.SetResourceReference(property, key);
 						return Applied;
 					case FrameworkContentElement content:
-						content.SetResourceReference(property, extension.Argument);
+						content.SetResourceReference(property, key);
 						return Applied;
 					default:
-						return $"cannot set {{DynamicResource {extension.Argument}}}: a {element.GetType().Name} cannot hold a resource reference";
+						return $"cannot set {written}: a {element.GetType().Name} cannot hold a resource reference";
 				}
 
 			default:
-				return $"cannot set {{{extension.Name}}}: a live edit applies {{StaticResource}}, {{DynamicResource}} and {{x:Null}}, and no other markup extension";
+				return $"cannot set {{{extension.Name}}}: a live edit applies {{Binding}}, {{StaticResource}}, {{DynamicResource}} and {{x:Null}}, and no other markup extension";
 		}
 	}
+
+	// The bindings a literal took the place of, so markup changed back gets the app's own binding again.
+	private static readonly ConditionalWeakTable<DependencyObject, Dictionary<DependencyProperty, BindingBase>> Released = [];
+
+	// Sets a local value, first letting go of a binding on the property. SetValue on a property with a two-way binding
+	// does not replace the binding: WPF hands the value to it, and it writes the value into the app's own data, which
+	// the app may then save. The binding goes back if the property refuses the value.
+	private static void SetLocal(DependencyObject element, DependencyProperty property, object? value)
+	{
+		var released = ReleaseBinding(element, property);
+		try
+		{
+			element.SetValue(property, value);
+		}
+		catch when (released is not null)
+		{
+			BindingOperations.SetBinding(element, property, released);
+			throw;
+		}
+	}
+
+	private static BindingBase? ReleaseBinding(DependencyObject element, DependencyProperty property)
+	{
+		if (BindingOperations.GetBindingBase(element, property) is not { } binding) return null;
+
+		Released.GetOrCreateValue(element)[property] = binding;
+		BindingOperations.ClearBinding(element, property);
+		return binding;
+	}
+
+	// A binding made only of the parts read here is built from the markup. One with any other part -- a converter, a
+	// relative source -- cannot be, but where it is the binding a live edit took off this property, that one goes back.
+	private static string SetBinding(DependencyObject element, DependencyProperty property, string argument)
+	{
+		var path = string.Empty;
+		string? unread = argument.Contains('{') ? "a nested markup extension" : null;
+		var binding = new Binding();
+		foreach (var part in argument.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+		{
+			var equals = part.IndexOf('=');
+			var name = equals < 0 ? "Path" : part[..equals].Trim();
+			var value = equals < 0 ? part : part[(equals + 1)..].Trim();
+			switch (name)
+			{
+				case "Path":
+					path = value;
+					break;
+				case "ElementName":
+					binding.ElementName = value;
+					break;
+				case "Mode" when Enum.TryParse<BindingMode>(value, out var mode):
+					binding.Mode = mode;
+					break;
+				case "UpdateSourceTrigger" when Enum.TryParse<UpdateSourceTrigger>(value, out var trigger):
+					binding.UpdateSourceTrigger = trigger;
+					break;
+				default:
+					unread ??= name;
+					break;
+			}
+		}
+
+		if (unread is null)
+		{
+			if (path.Length > 0) binding.Path = new PropertyPath(path);
+			BindingOperations.SetBinding(element, property, binding);
+			return Applied;
+		}
+
+		var isTheReleasedOne = Released.TryGetValue(element, out var kept) && kept.TryGetValue(property, out var was)
+			&& was is Binding { Path: { } wasPath } && wasPath.Path == path;
+		if (!isTheReleasedOne) return $"cannot set {{Binding}}: a live edit reads Path, ElementName, Mode and UpdateSourceTrigger, and this one has {unread}";
+
+		BindingOperations.SetBinding(element, property, kept![property]);
+		return Applied;
+	}
+
+	// A resource key as markup writes it: text, or {x:Static Type.Member} and {x:Type Name}, which name an object. Null
+	// where one of those names nothing.
+	private object? ResourceKey(string argument)
+	{
+		if (!argument.StartsWith('{')) return argument;
+		if (MarkupExtension(argument) is not { } inner) return null;
+
+		var name = inner.Argument[(inner.Argument.IndexOf(':') + 1)..];
+		if (inner.Name == "x:Type") return TapTypes.Find(name, tree.QualifiedTypesNamed(name));
+		if (inner.Name != "x:Static") return null;
+
+		var dot = name.LastIndexOf('.');
+		if (dot <= 0 || TapTypes.Find(name[..dot], tree.QualifiedTypesNamed(name[..dot])) is not { } type) return null;
+
+		const BindingFlags Static = BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy;
+		return type.GetProperty(name[(dot + 1)..], Static)?.GetValue(null) ?? type.GetField(name[(dot + 1)..], Static)?.GetValue(null);
+	}
+
+	// A resource as the element will see it. One this batch is still building is in no tree, so its own search ends at
+	// itself and the app, and a style its window declares would be missed: the search goes on from where the batch is
+	// about to put it.
+	private object? Resource(string target, DependencyObject element, object key)
+	{
+		object? from = element;
+		var at = target;
+		while (true)
+		{
+			var found = from switch
+			{
+				FrameworkElement framework => framework.TryFindResource(key),
+				FrameworkContentElement content => content.TryFindResource(key),
+				_ => Application.Current?.TryFindResource(key),
+			};
+			if (found is not null || !TapTree.IsSlot(at)) return found;
+
+			var home = _commands.FirstOrDefault(command => command.Arg == at);
+			if (home is null || Resolve(home.Target, out _, out from).Length > 0) return null;
+
+			at = home.Target;
+		}
+	}
+
+	private static string NoProperty(DependencyObject element, string name) =>
+		element.GetType().GetEvent(name) is null
+			? "property not found"
+			: $"property not found: {name} is an event, and a live edit cannot connect a handler";
 
 	private static (string Name, string Argument)? MarkupExtension(string value)
 	{

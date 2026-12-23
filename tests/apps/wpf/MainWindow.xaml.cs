@@ -43,6 +43,7 @@ public partial class MainWindow : Window
 		Loaded += (_, _) =>
 		{
 			if (arguments.Contains("--second-window")) ShowSecondWindow();
+			if (arguments.Contains("--edit-window")) new EditWindow { Owner = this }.Show();
 			if (arguments.Contains("--popup")) ProbePopup.IsOpen = true;
 			if (arguments.Contains("--report-layout")) Dispatcher.BeginInvoke(ReportLayout, DispatcherPriority.ContextIdle);
 		};
@@ -131,6 +132,23 @@ public partial class MainWindow : Window
 
 		_second = new SecondWindow { Owner = this };
 		_second.Show();
+	}
+
+	/// <summary>
+	/// Opens a modal dialog holding one button, and writes where the button is and when it is clicked, for a test that a
+	/// dialog takes the mouse while a pointer mode is armed.
+	/// </summary>
+	internal void ShowDialogWithButton()
+	{
+		var button = new System.Windows.Controls.Button { Content = "ok", Width = 160, Height = 60 };
+		var dialog = new Window { Title = "Rose WPF Probe, dialog", Width = 300, Height = 200, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = button };
+		button.Click += (_, _) => Console.Out.WriteLine("dialog clicked");
+		dialog.ContentRendered += (_, _) =>
+		{
+			var at = button.PointToScreen(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
+			Console.Out.WriteLine(FormattableString.Invariant($"dialog {at.X:0} {at.Y:0}"));
+		};
+		dialog.ShowDialog();
 	}
 
 	private void OnOpenSecondClick(object sender, RoutedEventArgs e) => ShowSecondWindow();

@@ -43,7 +43,7 @@ internal static class TapTypes
 		typeof(DependencyObject).Assembly,
 	];
 
-	private static readonly ConcurrentDictionary<string, Type?> ByName = new(StringComparer.Ordinal);
+	private static readonly ConcurrentDictionary<string, Type> ByName = new(StringComparer.Ordinal);
 
 	/// <summary>
 	/// The type a markup name means: <paramref name="name"/> as given, then each of <paramref name="qualified"/>
@@ -170,8 +170,17 @@ internal static class TapTypes
 		}
 	}
 
+	// Only a type that was found is kept: the assembly holding one that was not may load a moment later.
+	private static Type? Cached(string key, Func<string, Type?> find)
+	{
+		if (ByName.TryGetValue(key, out var known)) return known;
+		if (find(key) is not { } found) return null;
+
+		return ByName.GetOrAdd(key, found);
+	}
+
 	// A type by its full name: WPF's assemblies first, then every assembly the app has loaded.
-	private static Type? Named(string fullName) => ByName.GetOrAdd(fullName, static full =>
+	private static Type? Named(string fullName) => Cached(fullName, static full =>
 	{
 		foreach (var assembly in Framework)
 		{
@@ -199,7 +208,7 @@ internal static class TapTypes
 
 	// A public type of this local name in any assembly the app loaded, its own first: the app's controls are what
 	// a name WPF does not know is most likely to mean.
-	private static Type? ByLocalName(string local) => ByName.GetOrAdd("*" + local, static key =>
+	private static Type? ByLocalName(string local) => Cached("*" + local, static key =>
 	{
 		var wanted = key[1..];
 		var assemblies = AppDomain.CurrentDomain.GetAssemblies()

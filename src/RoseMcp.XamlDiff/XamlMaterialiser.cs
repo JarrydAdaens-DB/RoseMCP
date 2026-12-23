@@ -26,11 +26,16 @@ public static class XamlMaterialiser
 	/// The steps that build <paramref name="markup"/> and put it under <paramref name="parentTarget"/>
 	/// at <paramref name="index"/>. Throws if the markup does not parse, which is the caller's cue
 	/// that there is nothing to apply.
+	/// <para>
+	/// <paramref name="firstSlot"/> is the first slot number to use. A batch that builds more than one thing gives each
+	/// its own numbers: sharing them, a second element that fails to build leaves its later steps writing to the
+	/// first, and two results that come back under one key hide each other.
+	/// </para>
 	/// </summary>
-	public static IReadOnlyList<XamlStep> Steps(string markup, string parentTarget, int index)
+	public static IReadOnlyList<XamlStep> Steps(string markup, string parentTarget, int index, int firstSlot = 0)
 	{
 		var steps = new List<XamlStep>();
-		var slots = 0;
+		var slots = firstSlot;
 		var root = Build(XElement.Parse(markup), steps, ref slots);
 
 		steps.Add(new XamlStep
@@ -45,25 +50,18 @@ public static class XamlMaterialiser
 	}
 
 	/// <summary>
-	/// The steps that build <paramref name="markup"/> and leave it in <see cref="RootSlot"/>, attached
+	/// The steps that build <paramref name="markup"/> and leave it in the first step's own slot, attached
 	/// to nothing. For a resource, which goes behind a key rather than into a parent's children -- so
 	/// the caller finishes the job with whatever puts it there.
 	/// </summary>
-	public static IReadOnlyList<XamlStep> Unattached(string markup)
+	public static IReadOnlyList<XamlStep> Unattached(string markup, int firstSlot = 0)
 	{
 		var steps = new List<XamlStep>();
-		var slots = 0;
+		var slots = firstSlot;
 		Build(XElement.Parse(markup), steps, ref slots);
 
 		return steps;
 	}
-
-	/// <summary>
-	/// Where <see cref="Unattached"/> leaves the thing it built. The root is created first and slots are
-	/// handed out in creation order, so this is a fact about the ordering rather than a convention -- and
-	/// naming it here stops the caller hard-coding it and stops the two drifting.
-	/// </summary>
-	public const string RootSlot = "$0";
 
 	/// <summary>Whether markup names an element, which is worth saying because the name will not survive.</summary>
 	public static bool NamesAnything(string markup)

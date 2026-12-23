@@ -398,4 +398,41 @@ public sealed class XamlDiffTests
 	/// <summary>The whole result, for the tests that are about what the diff says rather than what it does.</summary>
 	private static XamlDiffResult Diff(string oldXaml, string newXaml)
 		=> XamlDiff.XamlDiff.Compute(oldXaml, newXaml);
+
+	/// <summary>An unnamed element beside a removed one of its own type is addressed where the app has it, not where the new markup does.</summary>
+	[Test]
+	public void An_edit_beside_a_removed_sibling_names_the_element_the_app_holds()
+	{
+		var edits = Compute(
+			$"<Grid {Ns} x:Name=\"root\"><Border x:Name=\"a\" /><Border Width=\"1\" /></Grid>",
+			$"<Grid {Ns} x:Name=\"root\"><Border Width=\"2\" /></Grid>");
+
+		edits.Select(edit => (edit.Kind, edit.Target)).ShouldBe([(XamlEditKind.SetProperty, "#root/Border[1]"), (XamlEditKind.RemoveChild, "#a")]);
+	}
+
+	/// <summary>Text inside a control is the property it stands for, changed or added; text nothing here can place is said, never dropped.</summary>
+	[Test]
+	public void Text_inside_an_element_is_applied_or_noted()
+	{
+		var changed = Compute($"<TextBlock {Ns} x:Name=\"t\">old</TextBlock>", $"<TextBlock {Ns} x:Name=\"t\">\n  new\n  words</TextBlock>").ShouldHaveSingleItem();
+		(changed.Property, changed.Value).ShouldBe(("Text", "new words"));
+
+		XamlMaterialiser.Steps("<Button>Save</Button>", "#p", 0).ShouldContain(step => step.Property == "Content" && step.Value == "Save");
+
+		var mixed = Diff($"<TextBlock {Ns} x:Name=\"t\">old<Bold /></TextBlock>", $"<TextBlock {Ns} x:Name=\"t\">new<Bold /></TextBlock>");
+		mixed.Edits.ShouldBeEmpty();
+		mixed.Notes.ShouldHaveSingleItem().ShouldContain("text inside #t");
+	}
+
+	/// <summary>A reorder, a property block taken away, and what an added element is built without are all said.</summary>
+	[Test]
+	public void What_is_not_applied_is_noted()
+	{
+		Diff($"<StackPanel {Ns}><Border x:Name=\"a\" /><Border x:Name=\"b\" /></StackPanel>", $"<StackPanel {Ns}><Border x:Name=\"b\" /><Border x:Name=\"a\" /></StackPanel>")
+			.Notes.ShouldHaveSingleItem().ShouldContain("different order");
+		Diff($"<Grid {Ns}><Grid.Resources><Style x:Key=\"k\" /></Grid.Resources></Grid>", $"<Grid {Ns} />")
+			.Notes.ShouldHaveSingleItem().ShouldContain("Grid.Resources was taken out");
+		Diff($"<StackPanel {Ns} />", $"<StackPanel {Ns}><Grid><Grid.RowDefinitions><RowDefinition /></Grid.RowDefinitions></Grid></StackPanel>")
+			.Notes.ShouldHaveSingleItem().ShouldContain("built without Grid.RowDefinitions");
+	}
 }

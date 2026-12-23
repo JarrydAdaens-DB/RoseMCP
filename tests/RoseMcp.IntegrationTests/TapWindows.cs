@@ -55,6 +55,13 @@ internal static class TapWindows
 	/// <summary>The window at the top of <paramref name="window"/>'s chain of owners.</summary>
 	public static nint RootOwner(nint window) => GetAncestor(window, GaRootOwner);
 
+	/// <summary>The process <paramref name="window"/> belongs to.</summary>
+	public static int ProcessOf(nint window)
+	{
+		GetWindowThreadProcessId(window, out var process);
+		return process;
+	}
+
 	/// <summary><paramref name="window"/>'s extended style bits.</summary>
 	public static long ExtendedStyle(nint window) => (long)GetWindowLongPtr(window, GwlExStyle);
 

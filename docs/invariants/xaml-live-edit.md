@@ -60,6 +60,20 @@ Read before changing `rose_xaml_*`, `src/RoseMcp.XamlDiff/`, or the apply path i
   Addresses computed from the live tree are exact, being resolved against the tree they came from; an
   address a diff derived from markup is a best effort, since markup order is not always the visual
   tree's, and it fails by saying so.
+- **An edit is addressed where the app has the element, not where the new markup puts it.** A batch adds before it
+  removes, so while it runs the app still holds every child about to go. An address or an insertion index taken from
+  the new markup counts without them, and lands on the sibling being removed or one place off, reporting success.
+  `XamlDiffModelTests` carries out random edits on a model of an app and compares the result with the markup.
+- **A WPF edit goes to the class its file declares, or nowhere.** Every window's markup has the root address
+  `Window[0]`, and two windows may use one name, so the host sends the WPF tap addresses under the root's `x:Class`
+  and the tap refuses when no live element, or more than one, is of that class. Matching a root by its base type
+  sent an edit for a closed window to whichever was open.
+- **A live edit never writes to the app's own data.** WPF's `SetValue` on a two-way bound property hands the value to
+  the binding, which writes it to the source, where the app may save it. So a binding is cleared before anything is
+  set, and kept, so markup changed back restores it.
+- **What cannot be built whole does not go in.** On WPF a failed build step refuses the add or the resource it was
+  for, and a container that holds one child swaps it in one step or keeps the one it had. The slots of one batch are
+  numbered in one run, so two things built in it cannot write to each other or answer under one key.
 - **Reading an element's properties changes what the element reports about itself.** Walking the
   property chain brings a `TextBlock`'s untouched collection properties into existence, and a
   property that exists is no longer the framework's default -- so a second read reports `Inlines`,

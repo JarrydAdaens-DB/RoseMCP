@@ -103,4 +103,15 @@ public sealed class XamlMaterialiserTests
 		XamlMaterialiser.NamesAnything("""<Border xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="new" />""").ShouldBeTrue();
 		XamlMaterialiser.NamesAnything("""<Border Padding="6" />""").ShouldBeFalse("markup with no x:Name names nothing");
 	}
+
+	/// <summary>Two things built in one batch take different slots, so a failure building one cannot write to the other.</summary>
+	[Test]
+	public void Slots_start_where_the_batch_says()
+	{
+		var steps = XamlMaterialiser.Steps("<Border><Border /></Border>", "#Pair", 0, firstSlot: 3);
+
+		steps.Where(step => step.Kind == XamlStepKind.Create).Select(step => step.Target).ShouldBe(["$3", "$4"]);
+		steps[^1].Child.ShouldBe("$3");
+		XamlMaterialiser.Unattached("<Border />", firstSlot: 7)[0].Target.ShouldBe("$7");
+	}
 }

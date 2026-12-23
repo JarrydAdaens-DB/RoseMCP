@@ -15,6 +15,9 @@ namespace Rose.ProbeApp.Wpf;
 /// <item><c>name &lt;name&gt;</c> answers <c>name &lt;full name&gt;</c> for the first such button, or
 /// <c>missing</c>.</item>
 /// <item><c>enabled &lt;name&gt;</c> answers <c>enabled true</c>, <c>enabled false</c> or <c>missing</c>.</item>
+/// <item><c>block &lt;seconds&gt;</c> stops the app's UI thread for that long, as a long synchronous load does, and
+/// answers <c>blocking</c> at once.</item>
+/// <item><c>dialog open</c> opens a modal dialog and answers <c>opening</c>; the dialog then writes where its button is.</item>
 /// </list>
 /// Every answer is one line on standard output.
 /// </summary>
@@ -56,6 +59,19 @@ internal static class ToolbarDriver
 
 		var verb = line[..space];
 		var name = line[(space + 1)..];
+
+		if (verb == "block")
+		{
+			System.Windows.Application.Current.Dispatcher.BeginInvoke(() => Thread.Sleep(TimeSpan.FromSeconds(int.Parse(name))));
+			return "blocking";
+		}
+
+		if (verb == "dialog")
+		{
+			System.Windows.Application.Current.Dispatcher.BeginInvoke(() => ((MainWindow)System.Windows.Application.Current.MainWindow).ShowDialogWithButton());
+			return "opening";
+		}
+
 		var button = Find(name);
 
 		switch (verb)

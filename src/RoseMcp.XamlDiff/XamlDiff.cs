@@ -44,9 +44,10 @@ public static class XamlDiff
 	{
 		var edits = new List<XamlEdit>();
 		var notes = new List<string>();
+		var root = XElement.Parse(newXaml);
 
-		DiffElement(XElement.Parse(oldXaml), XElement.Parse(newXaml), edits, notes);
-		return new XamlDiffResult { Edits = edits, Notes = notes };
+		DiffElement(XElement.Parse(oldXaml), root, edits, notes);
+		return new XamlDiffResult { Edits = edits, Notes = notes, RootClass = root.Attribute(XName.Get("Class", XamlNamespace))?.Value };
 	}
 
 	/// <summary>
@@ -81,85 +82,175 @@ public static class XamlDiff
 		}
 	}
 
+	/// <summary>
+	/// Diffs one matched pair of elements, in the order a batch has to run: properties, then children matched or
+	/// added, then removals.
+	/// <para>
+	/// Every address is the element's place in the <em>old</em> markup, because that is what the app holds when the
+	/// batch starts and what the provider resolves against. Addressed by the new markup, an unnamed element beside a
+	/// removed sibling of its own type takes the sibling's place in the count, and the edit lands on the element
+	/// about to be removed and reports success.
+	/// </para>
+	/// </summary>
 	private static void DiffElement(XElement oldElement, XElement newElement, List<XamlEdit> edits, List<string> notes)
 	{
-		DiffProperties(AddressOf(newElement), oldElement, newElement, edits);
+		var target = AddressOf(oldElement);
+		DiffProperties(target, oldElement, newElement, edits);
+		NoteUnappliedText(target, oldElement, newElement, notes);
 
 		var oldChildren = oldElement.Elements().ToList();
-		var newChildren = newElement.Elements().ToList();
 		var usedOld = new bool[oldChildren.Count];
-		var index = 0;
 
-		foreach (var newChild in newChildren)
+		// The children the app holds as the batch runs, which is what an insertion index counts: removals come after
+		// every addition, so a child about to go still occupies its place while its siblings are being added. Each
+		// entry is an index into oldChildren, or -1 for one this batch added.
+		var live = Enumerable.Range(0, oldChildren.Count).Where(i => !IsPropertyElement(oldChildren[i])).ToList();
+		var next = 0;
+		var reordered = false;
+
+		foreach (var newChild in newElement.Elements())
 		{
-			// A dotted local name is property-element syntax -- <Page.Resources>, <Grid.RowDefinitions> --
-			// which writes a property and is never a child of anything in the visual tree. Two things
-			// follow, and both used to be wrong.
-			//
-			// It must not advance the child position. It did, so an element added after a
-			// <Grid.RowDefinitions> was given an index counting something that is not its sibling, and
-			// went in at the wrong place or nowhere.
-			//
-			// And it cannot be walked into as though it held children. Doing that produced addresses like
-			// `Grid[0]/Grid.Resources[0]/SolidColorBrush[0]`, which nothing can resolve -- so changing a
-			// brush in a resource dictionary failed with a message about a missing element, which is the
-			// wrong problem described confidently.
-			if (newChild.Name.LocalName.Contains('.'))
+			// A dotted local name is property-element syntax -- <Page.Resources>, <Grid.RowDefinitions> -- which
+			// writes a property and is never a child of anything in the visual tree. So it takes no child position,
+			// or an element added after it would be given an index counting something that is not its sibling. And it
+			// is not walked into as though it held children, which would produce addresses like
+			// `Grid[0]/Grid.Resources[0]/SolidColorBrush[0]` that nothing can resolve.
+			if (IsPropertyElement(newChild))
 			{
-				DiffPropertyElement(newElement, newChild, oldChildren, usedOld, edits, notes);
+				DiffPropertyElement(oldElement, newChild, oldChildren, usedOld, edits, notes);
 				continue;
 			}
 
 			var matchIndex = FindMatch(newChild, oldChildren, usedOld);
-			if (matchIndex < 0)
-			{
-				var markup = newChild.ToString(SaveOptions.DisableFormatting);
-
-				edits.Add(new XamlEdit
-				{
-					Kind = XamlEditKind.AddChild,
-					Target = AddressOf(newElement),
-					Payload = markup,
-					Index = index,
-				});
-
-				// Said rather than left to be discovered. An x:Name belongs to a namescope the markup
-				// compiler filled in, and nothing settable at runtime puts an element into one -- so an
-				// element added here arrives without its name, and "#thatName" will not find it. Its
-				// path will. The surprise would otherwise land later, on a call that looks unrelated.
-				if (XamlMaterialiser.NamesAnything(markup))
-				{
-					notes.Add($"The element added under {AddressOf(newElement)} carries an x:Name, which a live "
-						+ "add cannot give it: names come from a namescope the markup compiler built. Address it "
-						+ "by its path instead.");
-				}
-			}
-			else
+			if (matchIndex >= 0)
 			{
 				usedOld[matchIndex] = true;
+				var position = live.IndexOf(matchIndex);
+				reordered |= position < next;
+				next = position + 1;
 				DiffElement(oldChildren[matchIndex], newChild, edits, notes);
+				continue;
 			}
 
-			index++;
+			var markup = newChild.ToString(SaveOptions.DisableFormatting);
+			edits.Add(new XamlEdit { Kind = XamlEditKind.AddChild, Target = target, Payload = markup, Index = next });
+			live.Insert(next, -1);
+			next++;
+
+			// Said rather than left to be discovered. An x:Name belongs to a namescope the markup compiler filled
+			// in, and nothing settable at runtime puts an element into one -- so an element added here arrives
+			// without its name, and "#thatName" will not find it. Its path will. The surprise would otherwise land
+			// later, on a call that looks unrelated.
+			if (XamlMaterialiser.NamesAnything(markup))
+			{
+				notes.Add($"The element added under {target} carries an x:Name, which a live "
+					+ "add cannot give it: names come from a namescope the markup compiler built. Address it "
+					+ "by its path instead.");
+			}
+
+			NoteUnbuilt($"The element added under {target}", newChild, notes);
 		}
 
-		// Backwards, and that is the whole of why this loop counts down. An unnamed element is addressed
-		// by its position among its siblings, and the apply resolves that position against the *live*
-		// collection at the moment the edit runs -- so removing a sibling renumbers every sibling after
-		// it. Emitted forwards, deleting two adjacent children removed the first and then failed on the
-		// second with "no Border[1] here, among 1 element(s) of type Border": correct arithmetic about a
-		// tree that had already moved. Removing the last one first leaves every index a later edit still
-		// names untouched, because nothing after it remains to shift.
+		if (reordered)
+		{
+			notes.Add($"The children of {target} are in a different order, and a live edit does not move an element that "
+				+ "is already in the app. They keep their old order until the app is built again.");
+		}
+
+		// Backwards, because an unnamed element is addressed by its position among its siblings and the apply
+		// resolves that position against the *live* collection at the moment the edit runs, so removing a sibling
+		// renumbers every sibling after it. Forwards, deleting two adjacent children removes the first and then fails
+		// on the second with "no Border[1] here, among 1 element(s) of type Border". Removing the last one first
+		// leaves every index a later edit still names untouched, because nothing after it remains to shift.
 		for (var i = oldChildren.Count - 1; i >= 0; i--)
 		{
 			if (usedOld[i]) continue;
 
-			// A property that has gone is not a child that has gone, and asking the tree to remove one
-			// would look for an element of that name and not find it.
-			if (oldChildren[i].Name.LocalName.Contains('.')) continue;
+			// A property that has gone is not a child that has gone, and asking the tree to remove one would look
+			// for an element of that name and not find it.
+			if (IsPropertyElement(oldChildren[i]))
+			{
+				notes.Add($"{oldChildren[i].Name.LocalName} was taken out of {target}. Removing a property written in "
+					+ "element form is not applied live.");
+				continue;
+			}
 
 			edits.Add(new XamlEdit { Kind = XamlEditKind.RemoveChild, Target = AddressOf(oldChildren[i]) });
 		}
+	}
+
+	private static bool IsPropertyElement(XElement element) => element.Name.LocalName.Contains('.');
+
+	/// <summary>
+	/// The property an element's own text sets, for the types whose text is an ordinary property:
+	/// <c>&lt;TextBlock&gt;hello&lt;/TextBlock&gt;</c> is <c>Text="hello"</c>. Only the framework's own types, by name,
+	/// because a content property is declared on the type and nothing here can load one; text in any other element is
+	/// noted as not applied.
+	/// </summary>
+	private static readonly Dictionary<string, string> TextProperties = new(StringComparer.Ordinal)
+	{
+		["TextBlock"] = "Text",
+		["TextBox"] = "Text",
+		["Run"] = "Text",
+		["Button"] = "Content",
+		["RepeatButton"] = "Content",
+		["ToggleButton"] = "Content",
+		["HyperlinkButton"] = "Content",
+		["CheckBox"] = "Content",
+		["RadioButton"] = "Content",
+		["Label"] = "Content",
+		["ListBoxItem"] = "Content",
+		["ListViewItem"] = "Content",
+		["ComboBoxItem"] = "Content",
+	};
+
+	/// <summary>An element's own text, with whitespace collapsed as XAML collapses it. Empty where it has none.</summary>
+	private static string TextOf(XElement element)
+	{
+		var text = string.Concat(element.Nodes().OfType<XText>().Select(node => node.Value));
+		return string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+	}
+
+	/// <summary>
+	/// The property an element's text stands for and the text itself, or null where the text cannot be sent as one:
+	/// there is none, the type is not known, it is mixed with child elements, or it starts with a brace, which an
+	/// attribute would read as a markup extension.
+	/// </summary>
+	private static (string Property, string Text)? TextProperty(XElement element)
+	{
+		var text = TextOf(element);
+		var isPlain = text.Length > 0 && text[0] != '{' && element.Elements().All(IsPropertyElement);
+		return isPlain && TextProperties.TryGetValue(element.Name.LocalName, out var property) ? (property, text) : null;
+	}
+
+	private static void NoteUnappliedText(string target, XElement oldElement, XElement newElement, List<string> notes)
+	{
+		var was = TextOf(oldElement);
+		var now = TextOf(newElement);
+		if (was == now) return;
+
+		var wasProperty = was.Length == 0 || TextProperty(oldElement) is not null;
+		var isProperty = now.Length == 0 || TextProperty(newElement) is not null;
+		if (wasProperty && isProperty) return;
+
+		notes.Add($"The text inside {target} changed. Text beside other content, or in a type whose content property is "
+			+ "not known here, is not applied live.");
+	}
+
+	/// <summary>
+	/// Says what markup about to be built holds that the build steps leave out, so an element that arrives without its
+	/// row definitions, or a control without its text, is explained rather than discovered.
+	/// </summary>
+	private static void NoteUnbuilt(string what, XElement element, List<string> notes)
+	{
+		var properties = element.DescendantsAndSelf().Where(IsPropertyElement).Select(property => property.Name.LocalName);
+		var texts = element.DescendantsAndSelf()
+			.Where(part => !IsPropertyElement(part) && TextOf(part).Length > 0 && TextProperty(part) is null)
+			.Select(part => $"the text in {part.Name.LocalName}");
+		var skipped = properties.Concat(texts).Distinct(StringComparer.Ordinal).ToList();
+		if (skipped.Count == 0) return;
+
+		notes.Add($"{what} is built without {string.Join(", ", skipped)}, which a live edit does not build.");
 	}
 
 	/// <summary>
@@ -258,6 +349,7 @@ public static class XamlDiff
 				continue;
 			}
 
+			NoteUnbuilt($"The resource '{key}' on {AddressOf(owner)}", resource, notes);
 			edits.Add(new XamlEdit
 			{
 				Kind = XamlEditKind.SetResource,
@@ -328,8 +420,10 @@ public static class XamlDiff
 		}
 	}
 
-	// Property attributes, including attached (dotted) ones; excludes namespace declarations and x:*
-	// directives, which are not runtime-settable properties.
+	/// <summary>
+	/// Property attributes, including attached (dotted) ones, and an element's own text as the property it sets.
+	/// Excludes namespace declarations and <c>x:</c> directives, which are not runtime-settable properties.
+	/// </summary>
 	internal static Dictionary<string, string> Properties(XElement element)
 	{
 		var result = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -340,6 +434,8 @@ public static class XamlDiff
 
 			result[attribute.Name.LocalName] = attribute.Value;
 		}
+
+		if (TextProperty(element) is { } text) result.TryAdd(text.Property, text.Text);
 
 		return result;
 	}

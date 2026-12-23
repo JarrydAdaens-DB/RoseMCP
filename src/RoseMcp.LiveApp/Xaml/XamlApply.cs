@@ -29,8 +29,8 @@ internal sealed class XamlApply(XamlProviderSession provider, ILogger logger)
 	private readonly XamlProviderSession _provider = provider;
 
 	/// <summary>
-	/// What the app was last told, per file. The baseline advances whether or not every edit in a
-	/// batch took, because a structural edit is not idempotent: re-sending an AddChild because
+	/// What the app was last told, per file. The baseline advances once anything in a batch took, whether or not
+	/// the rest did, because a structural edit is not idempotent: re-sending an AddChild because
 	/// something else in the batch failed puts a second copy of the element in on the attempt that
 	/// works.
 	/// </summary>
@@ -88,9 +88,12 @@ internal sealed class XamlApply(XamlProviderSession provider, ILogger logger)
 			if (_provider.Unserved(pipe, TapCommands.Apply) is { } unserved) return new LiveXamlApplyResult { Detail = unserved };
 		}
 
+		// One run of slot numbers for the whole batch, so no two things it builds share a slot.
+		var slots = 0;
 		foreach (var edit in diff.Edits)
 		{
 			var keys = new List<string>();
+			var target = WireTarget(edit.Target, diff.RootClass);
 
 			if (!pipe!.Capabilities.Serves(TapCommands.Apply, edit.Kind.ToString()))
 			{
@@ -101,14 +104,16 @@ internal sealed class XamlApply(XamlProviderSession provider, ILogger logger)
 			if (edit.Kind is XamlEditKind.SetProperty or XamlEditKind.ClearProperty or XamlEditKind.RemoveChild)
 			{
 				var property = edit.Property ?? string.Empty;
-				commands.Add(XamlProviderWire.Line(XamlProviderWire.Op(edit.Kind), edit.Target, property, edit.ValueType ?? string.Empty, edit.Value ?? string.Empty, string.Empty, 0));
-				keys.Add(XamlProviderWire.Key(XamlProviderWire.Op(edit.Kind), edit.Target, property, string.Empty));
+				commands.Add(XamlProviderWire.Line(XamlProviderWire.Op(edit.Kind), target, property, edit.ValueType ?? string.Empty, edit.Value ?? string.Empty, string.Empty, 0));
+				keys.Add(XamlProviderWire.Key(XamlProviderWire.Op(edit.Kind), target, property, string.Empty));
 			}
 			else if (edit.Kind is XamlEditKind.AddChild && edit.Payload is { } payload)
 			{
 				try
 				{
-					foreach (var step in XamlMaterialiser.Steps(payload, edit.Target, edit.Index ?? 0))
+					var steps = XamlMaterialiser.Steps(payload, target, edit.Index ?? 0, slots);
+					slots += Built(steps);
+					foreach (var step in steps)
 					{
 						var (line, key) = XamlProviderWire.Command(step);
 						commands.Add(line);
@@ -128,7 +133,9 @@ internal sealed class XamlApply(XamlProviderSession provider, ILogger logger)
 				// attach, and one ReplaceResource finishes it.
 				try
 				{
-					foreach (var step in XamlMaterialiser.Unattached(resource))
+					var steps = XamlMaterialiser.Unattached(resource, slots);
+					slots += Built(steps);
+					foreach (var step in steps)
 					{
 						var (line, key) = XamlProviderWire.Command(step);
 						commands.Add(line);
@@ -136,8 +143,8 @@ internal sealed class XamlApply(XamlProviderSession provider, ILogger logger)
 					}
 
 					var name = edit.Property ?? string.Empty;
-					commands.Add(XamlProviderWire.Line("ReplaceResource", edit.Target, name, string.Empty, string.Empty, XamlMaterialiser.RootSlot, 0));
-					keys.Add(XamlProviderWire.Key("ReplaceResource", edit.Target, name, XamlMaterialiser.RootSlot));
+					commands.Add(XamlProviderWire.Line("ReplaceResource", target, name, string.Empty, string.Empty, steps[0].Target, 0));
+					keys.Add(XamlProviderWire.Key("ReplaceResource", target, name, steps[0].Target));
 				}
 				catch (Exception exception)
 				{
@@ -172,10 +179,16 @@ internal sealed class XamlApply(XamlProviderSession provider, ILogger logger)
 			logger.LogInformation("Applied {Count} XAML command(s) to pid {Pid} over the pipe.", commands.Count, pid);
 		}
 
-		// Advanced whether or not every edit took, and that is the deliberate half. The app has been
-		// sent this version; re-sending a structural edit because something else in the batch failed
-		// would duplicate the elements that did go in. The failures are in the results to act on.
-		if (inputs.SourcePath is not null) _baselines.Advance(inputs.SourcePath, inputs.NewXaml);
+		// Advanced once anything took, even if not every edit did, and that is the deliberate half: re-sending a
+		// structural edit because something else in the batch failed would duplicate the elements that did go in.
+		// Where nothing took -- every edit refused, or a batch withdrawn because the UI thread was busy -- the app
+		// still holds what it held, so the baseline stays and applying the file again sends the same edits.
+		var nothingTook = commands.Count > 0 && !outcomes.Values.Any(row => row.Status == "applied" && !row.Target.StartsWith('$'));
+		if (inputs.SourcePath is not null && !nothingTook) _baselines.Advance(inputs.SourcePath, inputs.NewXaml);
+		if (inputs.SourcePath is not null && nothingTook)
+		{
+			notes.Add("Nothing in this apply changed the app, so applying the same file again tries the same edits again.");
+		}
 
 		var results = new List<LiveXamlEditResult>();
 		foreach (var (edit, keys, unserved) in plans)
@@ -187,7 +200,7 @@ internal sealed class XamlApply(XamlProviderSession provider, ILogger logger)
 				Property = edit.Property,
 				Value = edit.Value,
 				Status = unserved ?? XamlProviderWire.Outcome(keys, outcomes),
-				Handle = XamlProviderWire.HandleOf(keys, outcomes, edit.Target),
+				Handle = XamlProviderWire.HandleOf(keys, outcomes, WireTarget(edit.Target, diff.RootClass)),
 				OldValue = XamlProviderWire.OldValueOf(edit.Kind, keys, outcomes),
 			});
 		}
@@ -212,6 +225,26 @@ internal sealed class XamlApply(XamlProviderSession provider, ILogger logger)
 			Notes = notes,
 		};
 	}
+
+	/// <summary>
+	/// An address as the WPF tap is sent it: under the class the markup declares, <c>App.SettingsWindow[*]/Grid[0]</c>
+	/// or <c>App.SettingsWindow[*]/#Save</c>. Every window's file has the root address <c>Window[0]</c>, and two files may
+	/// use one name, so without the class an edit to a window that is closed lands on whichever window is open and
+	/// reports success. The other taps match a root by its own type and are sent the address as the diff wrote it, as
+	/// is markup that declares no class.
+	/// </summary>
+	private string WireTarget(string target, string? rootClass)
+	{
+		if (rootClass is null || _provider.Stack?.Stack != XamlStack.Wpf) return target;
+
+		var root = rootClass + "[*]";
+		if (target.StartsWith('#')) return root + "/" + target;
+
+		var slash = target.IndexOf('/');
+		return slash < 0 ? root : root + target[slash..];
+	}
+
+	private static int Built(IReadOnlyList<XamlStep> steps) => steps.Count(step => step.Kind == XamlStepKind.Create);
 
 	/// <summary>
 	/// Works out what to diff, from what the caller gave, or names what is missing or contradictory.
