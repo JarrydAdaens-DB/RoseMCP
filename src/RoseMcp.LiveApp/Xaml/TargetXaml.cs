@@ -274,7 +274,7 @@ internal sealed class TargetXaml(ILogger logger) : IDisposable
 			? xaml.EnterSelectMode(pid, includeAllElements, justMyXaml, mode)
 			: xaml.ExitSelectMode(pid);
 
-		return selection.Detail is null ? selection : selection with { Detail = WithHeartbeat(selection.Detail, ask.Events, logger) };
+		return selection.Detail is null || selection.Answered ? selection : selection with { Detail = WithHeartbeat(selection.Detail, ask.Events, logger) };
 	}
 
 	/// <summary>Reads the element the user picked by clicking it in the running app.</summary>
@@ -307,7 +307,7 @@ internal sealed class TargetXaml(ILogger logger) : IDisposable
 		if (WhyUnservable(ask.Session) is { } held) return new LiveXamlSelection { Detail = held };
 
 		var cleared = xaml.ClearSelection(pid);
-		return cleared.Detail is null ? cleared : cleared with { Detail = WithHeartbeat(cleared.Detail, ask.Events, logger) };
+		return cleared.Detail is null || cleared.Answered ? cleared : cleared with { Detail = WithHeartbeat(cleared.Detail, ask.Events, logger) };
 	}
 
 	/// <summary>
@@ -327,7 +327,7 @@ internal sealed class TargetXaml(ILogger logger) : IDisposable
 		if (WhyUnservable(ask.Session) is { } held) return new LiveXamlSelection { Detail = held };
 
 		var selected = xaml.SelectByHandle(pid, handle);
-		return selected.Detail is null ? selected : selected with { Detail = WithHeartbeat(selected.Detail, ask.Events, logger) };
+		return selected.Detail is null || selected.Answered ? selected : selected with { Detail = WithHeartbeat(selected.Detail, ask.Events, logger) };
 	}
 
 	/// <summary>

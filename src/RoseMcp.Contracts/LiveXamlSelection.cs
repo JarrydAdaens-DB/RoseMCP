@@ -62,6 +62,14 @@ public sealed record LiveXamlSelection : LiveResult
 	public string? Detail { get; init; }
 
 	/// <summary>
+	/// Whether the app answered, so <see cref="Detail"/> says what happened rather than what went wrong. For the host,
+	/// which adds how lately the target ran to a failure and must not add it to a success: read together, a selection
+	/// that worked sounds like an app that has hung.
+	/// </summary>
+	[System.Text.Json.Serialization.JsonIgnore]
+	public bool Answered { get; init; }
+
+	/// <summary>
 	/// The whole stack under the click, topmost first; <see cref="Handle"/> is the first of them.
 	/// Walk down it for a templated child, or up it for the container that holds what was clicked.
 	/// </summary>

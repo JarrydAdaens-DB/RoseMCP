@@ -237,6 +237,7 @@ internal sealed class XamlDiagnosticsSession : IDisposable
 		var after = ReadSelectionCore();
 		return after with
 		{
+			Answered = true,
 			Detail = after.Armed
 				? $"The overlay is still in {after.Mode} mode."
 				: "The overlay is idle; the app takes its own clicks again.",
@@ -308,6 +309,7 @@ internal sealed class XamlDiagnosticsSession : IDisposable
 			Armed = true,
 			Mode = recordedMode,
 			JustMyXaml = recorded,
+			Answered = true,
 			Detail = rulers
 				? "Rulers mode is armed: the picked element shows its margin and padding, and whatever "
 					+ "the pointer is over is measured against it. Clicking anchors somewhere else."
@@ -353,6 +355,7 @@ internal sealed class XamlDiagnosticsSession : IDisposable
 			Armed = mode != "idle",
 			Mode = mode,
 			JustMyXaml = justMyXaml,
+			Answered = true,
 			Detail = had
 				? "The selection was cleared; the outline over the app is gone."
 				: "Nothing was selected, so there was nothing to clear.",
@@ -473,12 +476,13 @@ internal sealed class XamlDiagnosticsSession : IDisposable
 			{
 				Selected = true,
 				Handle = handle,
+				Answered = true,
 				Detail = $"Handle {handle} is selected. The {_provider.TapName} tap does not report its selection, so "
 					+ "nothing more about it can be read back.",
 			};
 		}
 
-		return ReadSelectionCore();
+		return ReadSelectionCore() with { Answered = true };
 	}
 
 	/// <summary>

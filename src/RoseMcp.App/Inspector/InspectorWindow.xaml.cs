@@ -749,7 +749,23 @@ public sealed partial class InspectorWindow : Window
 		}
 
 		BringToFront();
-		Ask(AskAgent.FromPanel(sessionId, ask), Views);
+
+		// A press that opened this window arrives before its content has loaded, and a flyout shown over content that
+		// is in no window yet throws for want of a XamlRoot.
+		var subject = AskAgent.FromPanel(sessionId, ask);
+		if (Views.IsLoaded)
+		{
+			Ask(subject, Views);
+			return;
+		}
+
+		Views.Loaded += OnceLoaded;
+
+		void OnceLoaded(object sender, RoutedEventArgs e)
+		{
+			Views.Loaded -= OnceLoaded;
+			if (ReferenceEquals(_panelAskHandled, ask)) Ask(subject, Views);
+		}
 	}
 
 	/// <summary>Offers the composer the agent sessions in the debug session, read as it opens because sessions come and go.</summary>
