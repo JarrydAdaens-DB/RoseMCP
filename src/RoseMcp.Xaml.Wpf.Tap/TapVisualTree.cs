@@ -25,6 +25,17 @@ internal static class TapVisualTree
 {
 	private const uint OwnerWindow = 4;
 
+	// How long a window on a UI thread other than the app's main one is waited for. Short, and then the window is left
+	// out: a second thread that has stopped pumping would otherwise spend the whole request's bound, and no tree could be
+	// read nor edit made in the window that is working.
+	private static readonly TimeSpan SideThreadBound = TimeSpan.FromSeconds(2);
+
+	private static T OnThreadOf<T>(Dispatcher dispatcher, Func<T> work) =>
+		UiThread.Run(dispatcher, work, UiThread.Main is { } main && main != dispatcher ? SideThreadBound : null);
+
+	private static bool IsSideThreadBusy(Exception exception, Dispatcher dispatcher) =>
+		exception is UiThreadBusyException && UiThread.Main is { } main && main != dispatcher;
+
 	/// <summary>
 	/// A snapshot of every root's visual tree. Windows come in the order WPF registered them, which does not
 	/// change as focus moves, so an unnamed root's address means the same window on every read; a popup comes
@@ -101,7 +112,7 @@ internal static class TapVisualTree
 	{
 		try
 		{
-			return UiThread.Run(source.Dispatcher, () =>
+			return OnThreadOf(source.Dispatcher, () =>
 			{
 				if (source.IsDisposed || source.RootVisual is not { } root) return null;
 				if (IsTapRoot(root)) return null;
@@ -109,8 +120,17 @@ internal static class TapVisualTree
 				var handle = source is HwndSource hwnd ? hwnd.Handle : 0;
 				var owner = handle != 0 ? GetWindow(handle, OwnerWindow) : 0;
 				var isPopup = root.GetType().Name == "PopupRoot";
+
+				// A chip's tooltip is a popup WPF made for the tap, so it is known by the window it opened from.
+				if (isPopup && owner != 0 && TapSurfaces.Owns(HwndSource.FromHwnd(owner))) return null;
+
 				return new RootInfo(source, root, handle, owner, isPopup);
 			});
+		}
+		catch (Exception exception) when (IsSideThreadBusy(exception, source.Dispatcher))
+		{
+			TapLog.Write($"A window was left out of the tree: {exception.Message}.");
+			return null;
 		}
 		catch (Exception exception) when (exception is InvalidOperationException or TaskCanceledException)
 		{
@@ -129,16 +149,16 @@ internal static class TapVisualTree
 	{
 		try
 		{
-			return UiThread.Run(dispatcher, () =>
+			return OnThreadOf(dispatcher, () =>
 			{
 				var nodes = new List<TreeNode>();
 				Visit(root, parent: 0, rootIndex, nodes);
 				return nodes;
 			});
 		}
-		catch (Exception exception) when (exception is InvalidOperationException or TaskCanceledException)
+		catch (Exception exception) when (exception is InvalidOperationException or TaskCanceledException || IsSideThreadBusy(exception, dispatcher))
 		{
-			TapLog.Write($"A root on a dispatcher that has shut down was skipped: {exception.Message}");
+			TapLog.Write($"A root on another UI thread, busy or shut down, was skipped: {exception.Message}");
 			return [];
 		}
 	}

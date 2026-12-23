@@ -72,7 +72,9 @@ internal sealed class AskTool : OverlayTool
 		var pick = Pick.Current;
 		if (pick.Has && pick.Element is { } element)
 		{
-			return new AskSubject("element", $"the element {MarkWidgets.Describe(element)} picked in the app", pick.PreferredHandle, 0, string.Empty);
+			// Described from the handle that is sent, which Just my XAML may have made a container of what was clicked.
+			var asked = TapHandles.Resolve(pick.PreferredHandle) as System.Windows.UIElement ?? element;
+			return new AskSubject("element", $"the element {MarkWidgets.Describe(asked)} picked in the app", pick.PreferredHandle, 0, string.Empty);
 		}
 
 		return null;

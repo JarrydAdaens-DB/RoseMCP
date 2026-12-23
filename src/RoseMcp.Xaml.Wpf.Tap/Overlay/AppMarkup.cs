@@ -59,7 +59,8 @@ internal static class AppMarkup
 		if (!file.StartsWith("pack:", StringComparison.OrdinalIgnoreCase) || at < 0) return true;
 
 		var start = file.LastIndexOf('/', at) + 1;
-		var assembly = file[start..at];
+		// A pack URI may give the version and key too: /Concourse;V1.5.76.0;component/...
+		var assembly = file[start..at].Split(';')[0];
 		return string.Equals(assembly, Assembly.GetEntryAssembly()?.GetName().Name, StringComparison.OrdinalIgnoreCase);
 	}
 

@@ -768,8 +768,11 @@ internal sealed class ZoomTool : OverlayTool
 			return new SavedProperty(property, local, binding, element.ReadLocalValue(property));
 		}
 
+		/// <summary>Writes the scale's value, unless the app has set the property since the scale last did: then it is the app's.</summary>
 		public void Write(UIElement element, object value)
 		{
+			if (!Equals(element.ReadLocalValue(_property), _written)) return;
+
 			element.SetValue(_property, value);
 			_written = element.ReadLocalValue(_property);
 		}

@@ -29,11 +29,13 @@ namespace RoseMcp.Xaml.Wpf.Tap.Overlay;
 internal sealed class MarksLayer
 {
 	private readonly Grid _root;
+	private readonly nint _target;
 	private bool _topmost;
 
 	/// <summary>Builds the layer and its window over <paramref name="target"/>'s client area, hidden until it is first placed.</summary>
 	public MarksLayer(nint target, Int32Rect client)
 	{
+		_target = target;
 		Wash = OverlayWidgets.Plain(new Rectangle { Fill = OverlayLook.ArmedWash, Visibility = Visibility.Collapsed, IsHitTestVisible = false });
 		Marks = OverlayWidgets.Plain(new Canvas { IsHitTestVisible = false });
 		Lens = OverlayWidgets.Plain(new Canvas { IsHitTestVisible = false });
@@ -101,11 +103,15 @@ internal sealed class MarksLayer
 		var sameWindow = Win32.GetAncestor(source.Handle, Win32.GaRootOwner) == Win32.GetAncestor(target, Win32.GaRootOwner);
 		if (!sameWindow) return false;
 
-		var topLeft = FromScreen(element.PointToScreen(new Point(0, 0)));
-		var bottomRight = FromScreen(element.PointToScreen(new Point(element.RenderSize.Width, element.RenderSize.Height)));
-		if (topLeft is not { } a || bottomRight is not { } b) return false;
+		// All four corners, because two opposite ones of a square turned 45 degrees are straight above each other.
+		var (width, height) = (element.RenderSize.Width, element.RenderSize.Height);
+		foreach (var corner in new[] { new Point(0, 0), new Point(width, 0), new Point(0, height), new Point(width, height) })
+		{
+			if (FromScreen(element.PointToScreen(corner)) is not { } at) return false;
 
-		bounds = new Rect(a, b);
+			bounds.Union(at);
+		}
+
 		return true;
 	}
 
@@ -119,7 +125,13 @@ internal sealed class MarksLayer
 		if (_topmost == topmost || Source.IsDisposed) return;
 
 		_topmost = topmost;
-		Win32.SetWindowPos(Source.Handle, topmost ? Win32.HwndTopmost : Win32.HwndNoTopmost, 0, 0, 0, 0, Win32.SwpNoMove | Win32.SwpNoSize | Win32.SwpNoActivate);
+
+		// Never let down under an app that keeps itself on top: the layer belongs above its window. And the app's own
+		// window is left where it is, or Windows takes it off the top together with a window it owns.
+		var targetStaysOnTop = ((long)Win32.GetWindowLongPtr(_target, Win32.GwlExStyle) & Win32.WsExTopmost) != 0;
+		if (!topmost && targetStaysOnTop) return;
+
+		Win32.SetWindowPos(Source.Handle, topmost ? Win32.HwndTopmost : Win32.HwndNoTopmost, 0, 0, 0, 0, Win32.SwpNoMove | Win32.SwpNoSize | Win32.SwpNoActivate | Win32.SwpNoOwnerZOrder);
 	}
 
 	/// <summary>Moves the window over <paramref name="client"/>, in device pixels.</summary>

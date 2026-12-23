@@ -298,26 +298,26 @@ internal sealed class TapTree
 		return index;
 	}
 
-	private List<int> SiblingsOf(TreeIndex index, int i) =>
-		index.ByParent.TryGetValue(_nodes[i].Parent, out var siblings) ? siblings : index.Roots;
-
-	// One Type[index] segment: the local type name, and the position among the siblings sharing it.
-	private string SegmentOf(TreeIndex index, int i)
+	// A Type[index] segment for each of one set of siblings: the local type name, and the position among those sharing
+	// it. Counted for the whole set at once, because counting back from each sibling is quadratic in a wide panel.
+	private string[] SegmentsOf(List<int> siblings)
 	{
-		var local = LocalType(_nodes[i].Type);
-
-		var position = 0;
-		foreach (var sibling in SiblingsOf(index, i))
+		var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+		var segments = new string[siblings.Count];
+		for (var i = 0; i < siblings.Count; i++)
 		{
-			if (sibling == i) break;
-			if (LocalType(_nodes[sibling].Type) == local) position++;
+			var local = LocalType(_nodes[siblings[i]].Type);
+			var position = counts.GetValueOrDefault(local);
+			counts[local] = position + 1;
+			segments[i] = $"{local}[{position}]";
 		}
 
-		return $"{local}[{position}]";
+		return segments;
 	}
 
 	// Every element's address, in one pass down from the roots. A named element is #name and anchors
-	// everything beneath it; an unnamed one is its parent's address plus its own segment. This is the grammar
+	// everything beneath it, unless another element has the name too, as every instance of a template's parts does:
+	// that address would be refused as ambiguous, so it is given by its place instead. An unnamed one is its parent's address plus its own segment. This is the grammar
 	// RoseMcp.XamlDiff emits, so a path from a diff and a path from the tree mean the same thing. A path
 	// computed here is exact, because it resolves against the tree it was computed from; a diff's is a best
 	// effort, because markup's element order is not always the visual tree's.
@@ -326,25 +326,21 @@ internal sealed class TapTree
 		var index = BuildIndex();
 		var paths = new Dictionary<ulong, string>();
 
-		var pending = new Stack<(int Node, string ParentPath)>();
-		for (var root = index.Roots.Count - 1; root >= 0; root--)
-		{
-			pending.Push((index.Roots[root], string.Empty));
-		}
+		var pending = new Stack<(int Node, string Segment, string ParentPath)>();
+		Push(index.Roots, string.Empty);
 
 		while (pending.Count > 0)
 		{
-			var (position, parentPath) = pending.Pop();
+			var (position, segment, parentPath) = pending.Pop();
 			var node = _nodes[position];
 
 			string path;
-			if (node.Name.Length > 0)
+			if (node.Name.Length > 0 && _byName[node.Name].Count == 1)
 			{
 				path = "#" + node.Name;
 			}
 			else
 			{
-				var segment = SegmentOf(index, position);
 				path = parentPath.Length == 0 ? segment : parentPath + "/" + segment;
 			}
 
@@ -352,13 +348,16 @@ internal sealed class TapTree
 
 			if (!index.ByParent.TryGetValue(node.Handle, out var children)) continue;
 
-			for (var child = children.Count - 1; child >= 0; child--)
-			{
-				pending.Push((children[child], path));
-			}
+			Push(children, path);
 		}
 
 		return paths;
+
+		void Push(List<int> siblings, string under)
+		{
+			var segments = SegmentsOf(siblings);
+			for (var i = siblings.Count - 1; i >= 0; i--) pending.Push((siblings[i], segments[i], under));
+		}
 	}
 
 	private static bool ParseSegment(string segment, out string type, out int index)

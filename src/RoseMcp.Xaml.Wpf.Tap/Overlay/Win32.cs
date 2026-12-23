@@ -14,6 +14,7 @@ internal static class Win32
 	public const int WsExNoActivate = 0x08000000;
 	public const int WsExToolWindow = 0x00000080;
 	public const int WsExTransparent = 0x00000020;
+	public const int WsExTopmost = 0x00000008;
 	public const int WsExLayered = 0x00080000;
 	public const int GwlStyle = -16;
 	public const int GwlExStyle = -20;
@@ -124,9 +125,11 @@ internal static class Win32
 	{
 		if (!GetClientRect(window, out var client)) return null;
 
+		// Both top corners, because a right-to-left window is mirrored: its client area starts at the right.
 		var origin = new NativePoint();
-		if (!ClientToScreen(window, ref origin)) return null;
+		var across = new NativePoint { X = client.Right - client.Left };
+		if (!ClientToScreen(window, ref origin) || !ClientToScreen(window, ref across)) return null;
 
-		return new System.Windows.Int32Rect(origin.X, origin.Y, client.Right - client.Left, client.Bottom - client.Top);
+		return new System.Windows.Int32Rect(Math.Min(origin.X, across.X), origin.Y, client.Right - client.Left, client.Bottom - client.Top);
 	}
 }

@@ -43,12 +43,13 @@ internal static class UiThread
 	public static Dispatcher? Of(object target) => (target as DispatcherObject)?.Dispatcher;
 
 	/// <summary>
-	/// Starts the bound for a request served on this thread, and ends it when disposed. Work queued outside one
+	/// Starts the bound for a request served on this thread, counted from when it was <paramref name="received"/>, and
+	/// ends it when disposed. Work queued outside one
 	/// is bounded by <see cref="RequestBound"/> on its own.
 	/// </summary>
-	public static IDisposable Request()
+	public static IDisposable Request(DateTime received)
 	{
-		_deadline = DateTime.UtcNow + RequestBound;
+		_deadline = received + RequestBound;
 		return new RequestScope();
 	}
 
@@ -57,9 +58,9 @@ internal static class UiThread
 	/// already there. A null dispatcher runs it on the calling thread, which is right for an object no
 	/// dispatcher owns. An exception thrown by the work is rethrown here, on the caller's thread. Throws
 	/// <see cref="UiThreadBusyException"/> when the UI thread did not start the work within the request's bound,
-	/// and then the work never runs.
+	/// and then the work never runs. <paramref name="atMost"/> gives up sooner than that.
 	/// </summary>
-	public static T Run<T>(Dispatcher? dispatcher, Func<T> work)
+	public static T Run<T>(Dispatcher? dispatcher, Func<T> work, TimeSpan? atMost = null)
 	{
 		if (dispatcher is null || dispatcher.CheckAccess()) return work();
 
@@ -81,10 +82,11 @@ internal static class UiThread
 		}));
 
 		var remaining = (_deadline ?? DateTime.UtcNow + RequestBound) - DateTime.UtcNow;
+		if (atMost < remaining) remaining = atMost.Value;
 		var status = operation.Wait(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
 
 		// Abort succeeds only while the operation is still queued; one the UI thread picked up meanwhile runs to the end.
-		if (status == DispatcherOperationStatus.Pending && operation.Abort()) throw new UiThreadBusyException(RequestBound);
+		if (status == DispatcherOperationStatus.Pending && operation.Abort()) throw new UiThreadBusyException(atMost ?? RequestBound);
 
 		if (operation.Wait() == DispatcherOperationStatus.Aborted)
 		{
@@ -97,7 +99,7 @@ internal static class UiThread
 
 	/// <summary>
 	/// Runs <paramref name="work"/> on the dispatcher that owns <paramref name="target"/>, inline when already
-	/// there. The common case of <see cref="Run{T}(Dispatcher?, Func{T})"/>.
+	/// there. The common case of <see cref="Run{T}(Dispatcher?, Func{T}, TimeSpan?)"/>.
 	/// </summary>
 	public static T On<T>(object target, Func<T> work) => Run(Of(target), work);
 

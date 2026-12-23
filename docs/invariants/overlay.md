@@ -1,6 +1,7 @@
 # The in-app overlay
 
-Read before changing `src/RoseMcp.Xaml.Tap/tap_overlay.h` or `tap_measure.h`.
+Read before changing `src/RoseMcp.Xaml.Tap/tap_overlay.h`, `tap_measure.h`, or anything under
+`src/RoseMcp.Xaml.Wpf.Tap/Overlay/`.
 
 - **A diagnostics UI layer is asked for by XamlRoot, and on WinUI 3 the one-argument call is the wrong
   one.** `IXamlDiagnostics::GetUiLayer` takes no argument, and its own documentation says why that is a
@@ -176,3 +177,10 @@ Read before changing `src/RoseMcp.Xaml.Tap/tap_overlay.h` or `tap_measure.h`.
   before the pointer goes anywhere -- one that followed the pointer would be gone by the time it arrived.
   See [the decision](../decisions/a-ruler-measurement-is-pinned-by-the-first-click.md). Ask is
   disabled with nothing to send, and lit from a press until the host collects it.
+- **The WPF overlay is windows of its own over somebody else's, and gives back what it takes.** An armed mode
+  cancels input only over the window it covers and that window's popups: WPF's input filter sees the whole UI
+  thread, and a dialog that ignores the mouse looks like a hung app. A button already down when a mode arms is let
+  come up in the app, or the control under it stays pressed. Moving the marks layer in and out of the topmost band
+  passes `SWP_NOOWNERZORDER`, because Windows otherwise takes an always-on-top app off the top with it, while
+  `Window.Topmost` still reads true. And the overlay goes when its window closes but looks for the next one, since
+  the first window of many apps is a sign-in or a splash.

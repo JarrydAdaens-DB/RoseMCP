@@ -17,8 +17,8 @@ namespace RoseMcp.Xaml.Wpf.Tap.Overlay;
 /// the point, ends the search: what is under it is elsewhere, and the overlay covers one window.
 /// </para>
 /// <para>
-/// By default only what WPF would route input to counts (<see cref="VisualTreeHelper.HitTest(Visual, HitTestFilterCallback, HitTestResultCallback, HitTestParameters)"/>,
-/// which skips <c>IsHitTestVisible = false</c> and a panel with no background): an empty panel stretched over
+/// By default only what WPF would route input to counts, which leaves out a hidden element, one with
+/// <c>IsHitTestVisible = false</c> and a panel with no background: an empty panel stretched over
 /// a window as a dialog host would otherwise sit over everything and every click would resolve to it. With
 /// <c>all</c>, every visible element whose bounds hold the point counts, which is how an invisible host is
 /// inspected on purpose. The tap's own windows are never hit. UI thread only, the overlay's.
@@ -30,6 +30,7 @@ internal static class TapHitTest
 	public const int StackLimit = 16;
 
 	private const uint NextWindow = 2;
+	private const uint OwnerWindow = 4;
 
 	/// <summary>
 	/// Every element under <paramref name="screen"/> (device pixels), topmost first, each once: what the
@@ -74,11 +75,25 @@ internal static class TapHitTest
 	public static bool IsInPopup(Visual element) =>
 		PresentationSource.FromVisual(element)?.RootVisual?.GetType().Name == "PopupRoot";
 
+	/// <summary>
+	/// Whether <paramref name="source"/> is what the overlay covers: its target, or a popup opened from it, however
+	/// many menus deep. Another window of the app is not, even one the target owns: a dialog is the app's to use.
+	/// </summary>
+	public static bool Covers(TapOverlay overlay, HwndSource source)
+	{
+		for (var current = source; current is not null; current = HwndSource.FromHwnd(GetWindow(current.Handle, OwnerWindow)))
+		{
+			if (current.Handle == overlay.TargetHandle) return true;
+			if (current.RootVisual?.GetType().Name != "PopupRoot") return false;
+		}
+
+		return false;
+	}
+
 	// The app's windows on the overlay's thread that hold the point, topmost first, as far as the first one that
 	// is neither the target nor a popup over it.
 	private static IEnumerable<HwndSource> WindowsUnder(TapOverlay overlay, Point screen)
 	{
-		var targetOwner = Win32.GetAncestor(overlay.TargetHandle, Win32.GaRootOwner);
 		var holding = new Dictionary<nint, HwndSource>();
 		foreach (var source in Sources())
 		{
@@ -97,9 +112,7 @@ internal static class TapHitTest
 			if (!holding.TryGetValue(window, out var source)) continue;
 
 			var isTarget = window == overlay.TargetHandle;
-			var isPopupOverTarget = source.RootVisual?.GetType().Name == "PopupRoot"
-				&& Win32.GetAncestor(window, Win32.GaRootOwner) == targetOwner;
-			if (!isTarget && !isPopupOverTarget) yield break;
+			if (!Covers(overlay, source)) yield break;
 
 			yield return source;
 			if (isTarget) yield break;
@@ -127,7 +140,10 @@ internal static class TapHitTest
 		var hits = new List<UIElement>();
 		VisualTreeHelper.HitTest(
 			root,
-			null,
+			// The hit test WPF routes input by passes over these two; the visual layer's own, which this is, does not.
+			node => node is UIElement { IsVisible: false } or UIElement { IsHitTestVisible: false }
+				? HitTestFilterBehavior.ContinueSkipSelfAndChildren
+				: HitTestFilterBehavior.Continue,
 			result =>
 			{
 				if (NearestElement(result.VisualHit) is { } element && !hits.Contains(element)) hits.Add(element);

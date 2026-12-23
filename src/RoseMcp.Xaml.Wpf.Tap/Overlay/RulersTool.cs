@@ -43,6 +43,7 @@ internal sealed class RulersTool : PointerModeTool
 	private const double LabelRoom = 4096.0;
 
 	private readonly Action _pickChanged;
+	private readonly EventHandler _pinnedLaidOut;
 	private readonly List<RulerRect> _placedLabels = [];
 	private readonly List<Leader> _leaders = [];
 	private readonly List<Rectangle> _strips = [];
@@ -56,12 +57,14 @@ internal sealed class RulersTool : PointerModeTool
 	private Readout? _padding;
 	private Readout? _pin;
 	private UIElement? _pinnedElement;
+	private Rect _pinnedRect;
 	private ulong _pinnedAnchor;
 
 	/// <summary>Made once, on the endpoint's thread, when the tools are found; touches nothing of WPF's.</summary>
 	public RulersTool()
 	{
 		_pickChanged = () => Refresh(_overlay?.State.Mode == PointerMode.Rulers);
+		_pinnedLaidOut = (_, _) => Guard.Run("following a pinned measurement", FollowPinned);
 	}
 
 	/// <summary>The one Rulers tool, for a piece that needs the pinned measurement: Ask sends it. Null where it could not be made.</summary>
@@ -187,6 +190,7 @@ internal sealed class RulersTool : PointerModeTool
 		_pinnedElement = element;
 		PinnedHandle = TapHandles.For(element);
 		_pinnedAnchor = pick.Handle;
+		element.LayoutUpdated += _pinnedLaidOut;
 		DrawPinned(bounds);
 
 		TapLog.Write($"Rulers pinned {PinnedWords}.");
@@ -198,6 +202,7 @@ internal sealed class RulersTool : PointerModeTool
 		if (!Pinned) return;
 
 		Pinned = false;
+		if (_pinnedElement is { } pinned) pinned.LayoutUpdated -= _pinnedLaidOut;
 		_pinnedElement = null;
 		PinnedHandle = 0;
 		_pinnedAnchor = 0;
@@ -206,6 +211,16 @@ internal sealed class RulersTool : PointerModeTool
 		HideLeaders();
 
 		OverlayState.Current.Refresh();
+	}
+
+	// The pick follows the anchor; this follows the other end, which can move or go while the anchor stays put. Raised
+	// for every layout pass, the ones this drawing causes included, so nothing is done until the rectangle differs.
+	private void FollowPinned()
+	{
+		if (!Pinned || _pinnedElement is not { } pinned || _overlay is null) return;
+
+		if (!pinned.IsVisible || !_overlay.Marks.TryGetBounds(pinned, _overlay.TargetHandle, out var rect)) Unpin();
+		else if (rect != _pinnedRect) DrawPinned(rect);
 	}
 
 	// Draws the anchor's box model and fills the readout, or takes both away: called wherever the mode, the anchor
@@ -295,6 +310,7 @@ internal sealed class RulersTool : PointerModeTool
 	// Draws the pinned measurement and says it: in the row as numbers, and for Ask as a sentence.
 	private void DrawPinned(Rect bounds)
 	{
+		_pinnedRect = bounds;
 		var pick = Pick.Current;
 		var measurement = RulerGeometry.Measure(ToRuler(pick.AnchorRect), ToRuler(bounds));
 		DrawMeasurement(measurement);

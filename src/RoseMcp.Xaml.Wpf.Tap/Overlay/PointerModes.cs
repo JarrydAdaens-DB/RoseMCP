@@ -251,9 +251,7 @@ internal static class PointerModes
 
 			if (Draining)
 			{
-				var released = Mouse.LeftButton == MouseButtonState.Released && Mouse.RightButton == MouseButtonState.Released
-					&& Mouse.MiddleButton == MouseButtonState.Released;
-				if (released) Finish(overlay);
+				if (!overlay.Input.ContactDown && !InputFilter.DownNow().Any()) Finish(overlay);
 				return;
 			}
 

@@ -42,6 +42,7 @@ internal sealed class SelectCommand : TapCommand
 		var width = 0;
 		var height = 0;
 
+		TapOverlay.EnsureUp();
 		var armed = TapOverlay.Run(overlay =>
 		{
 			if (tokens.Contains("myxaml", StringComparer.Ordinal)) OverlayState.Current.JustMyXaml = true;

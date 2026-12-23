@@ -92,10 +92,13 @@ internal sealed class TapSession : IDisposable
 					continue;
 				}
 
-				ThreadPool.QueueUserWorkItem(_ => Write(TapWire.Frame(id, Serve(body))));
+				// From now, not from when a pool thread is free: the host is already waiting, and an app that has used up
+				// its pool would otherwise have the work run after the host gave up on it.
+				var received = DateTime.UtcNow;
+				ThreadPool.QueueUserWorkItem(_ => Write(TapWire.Frame(id, Serve(body, received))));
 			}
 		}
-		catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+		catch (Exception exception)
 		{
 			TapLog.Write($"Reading {PipeName} stopped: {exception.Message}");
 		}
@@ -104,14 +107,14 @@ internal sealed class TapSession : IDisposable
 		End();
 	}
 
-	private string Serve(string request)
+	private string Serve(string request, DateTime received)
 	{
 		var command = TapCommandTable.Find(request);
 		if (command is null) return string.Empty;
 
 		try
 		{
-			using var bound = UiThread.Request();
+			using var bound = UiThread.Request(received);
 			return command.Serve(new TapRequest(request, command.Verb, this));
 		}
 		catch (UiThreadBusyException busy)
@@ -134,8 +137,10 @@ internal sealed class TapSession : IDisposable
 		{
 			lock (_writeGate) TapWire.WriteMessage(_pipe, message);
 		}
-		catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+		catch (Exception exception)
 		{
+			// Anything at all, because this runs on a pool thread of the app's, where an exception nobody catches ends the
+			// app. Closing the pipe under a write throws OperationCanceledException as well as the two expected ones.
 			TapLog.Write($"A reply on {PipeName} was not delivered: {exception.Message}");
 		}
 	}

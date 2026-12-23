@@ -170,8 +170,10 @@ Read before changing `src/RoseMcp.Xaml.Tap/tap_object.h`, the pipe's wire format
   `Start` and `Stop` on its own thread, which must never wait on the UI thread: a busy UI would wedge
   the endpoint every later host gets in through. The tap reads the pipe on a reader thread, serves each
   request on a pool thread, and does every piece of WPF work through the app's `Dispatcher`, inline when
-  it is already on it and `Invoke` otherwise -- the same rule `RoseTapRunOnUiThread` keeps, for the same
-  reason. It reads the tree on demand for each
+  it is already on it, and otherwise queued and waited for ten seconds from when the request arrived. Work the
+  UI thread has not started by then is withdrawn and never runs, because the host gives up at fifteen: a plain
+  `Invoke` would let an edit land after it was reported as failed, and land twice when it is sent again. Nothing
+  on the reader or pool threads may let an exception out, since those are the app's threads and it would end the app. It reads the tree on demand for each
   request rather than keeping a node list from a mutation stream, so there is nothing to advise, stand
   down or unadvise, and handles stay stable through a weak table instead. Two things outlive every
   session, as the native tap's DLL does: the hook, in the app's default load context, and the endpoint

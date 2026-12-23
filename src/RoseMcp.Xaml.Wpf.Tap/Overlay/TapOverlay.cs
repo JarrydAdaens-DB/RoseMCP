@@ -270,6 +270,33 @@ internal sealed class TapOverlay
 		Toolbar.Close();
 		Marks.Close();
 		TapLog.Write("The overlay was taken down.");
+		LookForNextWindow();
+	}
+
+	// A sign-in or splash window closes as the main window opens, and the toolbar went with it. The app's next window
+	// is looked for by the same once-a-second retry an app still starting gets, so nothing is created while this
+	// window is still closing. Does nothing where the tap is what is being stopped.
+	private void LookForNextWindow()
+	{
+		var dispatcher = Dispatcher.HasShutdownStarted ? UiThread.Main : Dispatcher;
+		if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+
+		UiThread.Post(dispatcher, () => Guard.Run("looking for the next window", () => Retry(dispatcher)));
+	}
+
+	/// <summary>
+	/// Puts the overlay up now where none is and the app has a window for it, waiting for the UI thread. For a request
+	/// that needs one: an app that kept no window open for longer than the retry lasts has none until it is asked.
+	/// </summary>
+	public static void EnsureUp()
+	{
+		if (Current is not null || (UiThread.Main ?? AnyAppDispatcher()) is not { } dispatcher) return;
+
+		UiThread.Run(dispatcher, () =>
+		{
+			Guard.Run("install", () => InstallHere(dispatcher));
+			return true;
+		});
 	}
 
 	private void Open()
